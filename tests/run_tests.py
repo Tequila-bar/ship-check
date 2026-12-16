@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Ship Check regression suite. Run before every release:
+
+    python3 tests/run_tests.py index.html            # the app in this repo
+    python3 tests/run_tests.py path/to/other.html    # any copy
+
+Needs: pip install playwright && playwright install chromium
+All weather, ZIP and alert lookups are simulated (no network). Prints a pass/fail
+table with test IDs and exits 1 if anything fails. Dates are relative to today,
+so a few checks (weekend, holidays) depend on the week the suite is run.
+"""
+import asyncio, sys, os
+from playwright.async_api import async_playwright
+
+MOCK = r"""
+(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,delay:{},alertList:[]};
+const mk=()=>{const m=window.__m,per=[];const base=new Date();base.setHours(12,0,0,0);
+ for(let i=0;i<m.nights;i++){const d=new Date(base);d.setDate(d.getDate()+i);const s=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+  if(m.days==null||i<m.days)per.push({startTime:s+"T06:00:00-05:00",isDaytime:true,temperature:m.high,name:"Day",shortForecast:"Sunny"});
+  per.push({startTime:s+"T18:00:00-05:00",isDaytime:false,temperature:m.lows&&m.lows[i]!=null?m.lows[i]:m.low,name:"Night",shortForecast:"Clear"});}return per};
+const zips={"606":["IL","Chicago","41.92","-87.65"],"941":["CA","San Francisco","37.77","-122.41"],"750":["TX","Dallas","32.78","-96.8"],"432":["OH","Columbus","39.96","-83.0"],"081":["NJ","Camden","39.93","-75.11"]};
+window.__calls=[];
+window.fetch=async(u,opt)=>{u=String(u);window.__calls.push(u);const sig=opt&&opt.signal;const m=window.__m;
+ const wait=ms=>new Promise((res,rej)=>{const t=setTimeout(res,ms);if(sig)sig.addEventListener('abort',()=>{clearTimeout(t);rej(new DOMException('abort','AbortError'))})});
+ let j,ok=true,status=200;
+ if(u.includes("zippopotam")){const z=u.slice(-5);if(m.delay[z])await wait(m.delay[z]);
+   if(m.zip!=='ok'){ok=false;status=500;j={}}else{const r=zips[z.slice(0,3)];j={places:[{"state abbreviation":r[0],"place name":r[1],latitude:r[2],longitude:r[3]}]}}}
+ else if(u.includes("/points/")){if(m.nws!=='ok'){ok=false;status=503;j={}}else j={properties:{forecast:"https://api.weather.gov/fc"}}}
+ else if(u.endsWith("/fc"))j={properties:{periods:mk()}};
+ else {if(m.alerts!=='ok'){ok=false;status=503;j={}}else j={features:m.alertList}}
+ return {ok,status,json:async()=>j}}})();
+"""
+
+RESULTS = []
+
+def check(tid, name, cond, detail=""):
+    RESULTS.append((tid, name, bool(cond), "" if cond else detail[:300]))
+
+async def safe(pg, js):
+    try: return await pg.evaluate(js)
+    except Exception as e: return "error: " + str(e).splitlines()[0][:120]
+
+class App:
+    def __init__(s, pg): s.pg = pg
+    async def txt(s, sel):
+        return await s.pg.evaluate(f"(()=>{{const e=document.querySelector('{sel}');return e&&!e.hidden&&e.offsetParent!==null?e.innerText:''}})()")
+    async def setm(s, **m):
+        await s.pg.evaluate("m=>Object.assign(window.__m,m)", m)
+    async def reset(s):
+        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, delay={}, alertList=[])
+        await s.pg.fill("#buf", "24"); await s.pg.dispatch_event("#buf", "change")
+        await s.pg.click("#clr")
+    async def check_ship(s, zip=None, st=None, day=0, man=None, wait=800, **m):
+        await s.reset(); await s.setm(**m)
+        if zip: await s.pg.fill("#zip", zip)
+        if st: await s.pg.select_option("#st", st)
+        if man is not None: await s.pg.fill("#man", str(man))
+        await s.pg.select_option("#day", index=day)
+        await s.pg.click("button.go"); await s.pg.wait_for_timeout(wait)
+    async def view(s):
+        return {k: await s.txt(v) for k, v in dict(flag="#flag", place="#place", verdict="#verdict", methods="#methods",
+                zipwarn="#zipwarn", alerts="#alist", cost="#ctab", cdet="#cdet", msg="#msg", mode="#mode").items()}
+    async def calls(s):
+        return len(await s.pg.evaluate("window.__calls"))
+
+async def main(path):
+    url = "file://" + os.path.abspath(path)
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        pg = await b.new_page(viewport={"width": 1100, "height": 1200})
+        errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
+        await pg.add_init_script(MOCK); await pg.goto(url); await pg.wait_for_timeout(300)
+        a = App(pg)
+        days = await pg.eval_on_selector_all("#day option", "o=>o.map(x=>x.textContent)")
+        wed = next((i for i, d in enumerate(days) if d.startswith("Wed")), 0)
+        tue = next((i for i, d in enumerate(days) if d.startswith("Tue")), 0)
+
+        # ---------- weather
+        await a.check_ship(zip="60614", nws="fail"); v = await a.view()
+        check("WX-001", "No weather -> Unknown, no OK", "Weather unavailable" in v["flag"] and "Don't ship on this check alone" in v["verdict"], v["flag"] + " | " + v["verdict"])
+        check("UI-001", "Header shows NWS outage", "unavailable" in v["mode"].lower(), v["mode"])
+        await a.check_ship(zip="60614", nights=2, low=38); v = await a.view()
+        check("WX-002", "Missing nights -> incomplete, minimum packs", "incomplete" in v["flag"] and "\u2265" in v["methods"] and "so far" in v["verdict"], v["flag"] + " | " + v["verdict"])
+        check("UI-002", "Header back to live after a good check", "unavailable" not in v["mode"].lower(), v["mode"])
+        await a.check_ship(zip="60614", days=0, low=55, high=60); v = await a.view()
+        check("WX-003", "Missing days -> no final 'insulation alone' advice", "Insulation alone is fine" not in v["verdict"] and "review heat exposure" in v["verdict"] and "Days 0/" in v["methods"], v["verdict"])
+        await a.check_ship(zip="60614", low=35, high=96); v = await a.view()
+        check("WX-004", "35F / 96F -> Mixed, packs review, cost provisional", "Mixed" in v["flag"] and "review" in v["methods"] and "provisional" in v["cdet"] and "No heat packs" not in v["verdict"], v["flag"] + " | " + v["verdict"])
+        await a.check_ship(zip="60614", low=5, high=20); v = await a.view()
+        check("WX-005", "Both methods below 10F -> hold, no Air advice", "Hold the order" in v["verdict"] and "use 2nd Day Air" not in v["verdict"] and "Review 2nd Day Air" not in v["verdict"], v["verdict"])
+        await a.check_ship(zip="60614", nights=2, days=2, low=72, high=96); v = await a.view()
+        check("WX-006", "Heat, incomplete forecast -> no packing instruction", "no packing instruction" in v["verdict"] and "No heat packs" not in v["verdict"], v["verdict"])
+        await a.check_ship(zip="60614", low=72, high=96); v = await a.view()
+        check("WX-007", "Heat, complete -> Hot, no packs", v["flag"].startswith("Heat") and "No heat packs" in v["verdict"], v["verdict"])
+        await a.check_ship(zip="60614", low=38, high=50); v = await a.view()
+        check("WX-008", "Normal cold -> Cold with estimate", v["flag"].startswith("Cold") and "Estimated heat pack need" in v["verdict"], v["verdict"])
+        await a.check_ship(zip="60614", low=45, high=96, man=45, nights=7); v = await a.view()
+        check("WX-009", "Forecast-low override keeps live highs", "Your low" in v["flag"] and "96" in v["methods"], v["flag"])
+
+        # ---------- ZIP
+        await a.reset(); await a.setm(zip="fail"); await pg.fill("#zip", "94103"); await pg.click("button.go"); await pg.wait_for_timeout(800); v = await a.view()
+        check("ZIP-001", "Failed lookup -> wait for her choice", "Retry ZIP" in v["zipwarn"] and "Weather unavailable" in v["flag"], v["zipwarn"])
+        await pg.click("#zuse"); await pg.wait_for_timeout(800); v = await a.view()
+        check("ZIP-002", "Stand-in used only when chosen", "stand-in" in v["place"], v["place"])
+        await pg.fill("#zip", "60614"); await pg.wait_for_timeout(100)
+        hid = await pg.evaluate("document.getElementById('zipwarn').hidden")
+        await pg.click("button.go"); await pg.wait_for_timeout(800); v = await a.view()
+        check("ZIP-003", "Stand-in approval tied to one ZIP", hid and "stand-in" not in v["place"] and "Retry ZIP" in v["zipwarn"], v["place"] + " | " + v["zipwarn"][:80])
+        await a.reset(); await a.setm(delay={"43215": 1200})
+        await pg.fill("#zip", "43215"); await pg.click("button.go"); await pg.wait_for_timeout(150)
+        await pg.fill("#zip", "94103"); await pg.wait_for_timeout(1600); v = await a.view()
+        check("ZIP-004", "ZIP edited during a check -> old result discarded", "Columbus" not in v["place"] and "Inputs changed" in v["msg"], v["place"] + " | " + v["msg"])
+        await a.reset(); await a.setm(delay={"75201": 1200})
+        await pg.fill("#zip", "75201"); await pg.click("button.go"); await pg.wait_for_timeout(100)
+        await pg.fill("#zip", "43215"); await pg.click("button.go"); await pg.wait_for_timeout(1800); v = await a.view()
+        check("ZIP-005", "Newer check wins over a slower older one", "Columbus" in v["place"], v["place"])
+        await a.reset(); await a.setm(delay={"75201": 1200})
+        await pg.fill("#zip", "75201"); await pg.click("button.go"); await pg.wait_for_timeout(100); await pg.click("#clr"); await pg.wait_for_timeout(1600)
+        check("ZIP-006", "Clear during a check -> nothing shown", await pg.evaluate("document.getElementById('res').hidden"))
+        await a.check_ship(zip="60614"); await pg.select_option("#day", index=1); await pg.wait_for_timeout(100)
+        check("ZIP-007", "Changing ship day marks results as old", "stale" in await pg.evaluate("document.getElementById('res').className"))
+
+        # ---------- shipping method
+        await a.check_ship(zip="08108", lows=[55, 5, 5, 5, 5, 5, 5], low=5, high=60, day=0); v = await a.view()
+        check("SHIP-001", "Ground faster than Air -> recognize Ground", "stick with Ground" in v["verdict"] and "Suggested" in v["methods"].split("2nd Day Air")[0], v["verdict"])
+        await a.check_ship(zip="08108", low=35, high=96, day=0); v = await a.view()
+        check("SHIP-002", "Mixed risk near home doesn't call Air shorter", "shorter trip" not in v["verdict"] and "won't shorten" in v["verdict"], v["verdict"])
+        await pg.fill("#buf", "48"); await pg.dispatch_event("#buf", "change")
+        await a.setm(low=38, high=55); await pg.click("#clr"); await pg.fill("#zip", "94103"); await pg.select_option("#day", index=tue)
+        await pg.fill("#buf", "48"); await pg.dispatch_event("#buf", "change"); await pg.click("button.go"); await pg.wait_for_timeout(800); v = await a.view()
+        check("SHIP-003", "Both methods past pack life -> earlier day or hold", "earlier ship day or hold" in v["verdict"], v["verdict"])
+        await a.check_ship(zip="60614", low=38, high=50); v = await a.view()
+        check("SHIP-004", "Ground past pack life, Air fits -> suggest Air", "stays within pack life" in v["verdict"] and "Suggested" in v["methods"].split("2nd Day Air")[1], v["verdict"])
+        await a.check_ship(zip="60614", low=38, high=50, day=wed); v = await a.view()
+        check("SHIP-005", "Midweek ship to a 3-day state flags weekend in hub", "weekend" in v["methods"], v["methods"][:200])
+
+        # ---------- cost
+        await a.check_ship(zip="60614"); await pg.select_option("#cw", "o5"); await pg.fill("#cwx", "75"); await pg.wait_for_timeout(200); v = await a.view()
+        check("COST-001", "Weight over 70 lb rejected", "5 to 70 lb" in v["cdet"], v["cdet"][:120])
+        await pg.select_option("#cw", "u5")
+        await a.check_ship(zip="60614", nights=1, low=55, high=60); v = await a.view()
+        check("COST-002", "Unknown pack need -> pending", "pending" in v["cdet"] and "+ packs" in v["cost"], v["cdet"][:200])
+
+        # ---------- buffer
+        await a.check_ship(zip="60614", low=38, high=50); n0 = await a.calls(); v0 = (await a.view())["verdict"]
+        await pg.fill("#buf", "72"); await pg.dispatch_event("#buf", "change"); await pg.wait_for_timeout(200); v = await a.view()
+        check("BUF-001", "Buffer change recalculates, no new lookups", v["verdict"] != v0 and "72-hour delay buffer" in v["verdict"] and await a.calls() == n0, v["verdict"])
+        await a.reset(); await a.setm(zip="fail"); await pg.fill("#zip", "94103"); await pg.click("button.go"); await pg.wait_for_timeout(800)
+        await pg.fill("#zip", "9410"); await pg.fill("#buf", "30"); await pg.dispatch_event("#buf", "change"); await pg.wait_for_timeout(200)
+        check("BUF-002", "Buffer change doesn't bring back an old ZIP prompt", await pg.evaluate("document.getElementById('zipwarn').hidden"))
+        await pg.fill("#buf", "24"); await pg.dispatch_event("#buf", "change")
+        hrs = await safe(pg, "(()=>{const P={hours:91};return evalMethod({low:38,high:50,nightsCovered:true,daysCovered:true},P,5).lifeOver})()")
+        check("BUF-003", "Exactly 96 hours counts as at or past pack life", hrs is True, str(hrs))
+
+        # ---------- alerts, time, version
+        await a.check_ship(zip="60614", alerts="fail"); v = await a.view()
+        check("ALR-001", "Failed alert checks say 'Couldn't check'", "Couldn't check weather alerts" in v["alerts"], v["alerts"][:120])
+        et = await safe(pg, "(()=>{const d=todayET();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')})()===new Intl.DateTimeFormat('en-CA',{timeZone:'America/New_York'}).format(new Date())")
+        check("TIME-001", "Ship days follow Eastern time", et is True, str(et))
+        ver = await pg.inner_text("#ver"); await pg.click("#ver"); await pg.wait_for_timeout(200)
+        op = await pg.evaluate("document.getElementById('vnotes').open"); await pg.keyboard.press("Escape")
+        check("UI-003", "Version label + notes window", "Version" in ver and op, ver)
+        check("JS-001", "No JavaScript errors", not errs, "; ".join(errs))
+        await b.close()
+
+    w = max(len(r[1]) for r in RESULTS)
+    print(f"\nShip Check regression suite: {os.path.basename(path)} ({ver.split(' \u00b7 ')[0]})")
+    for tid, name, ok, det in RESULTS:
+        print(f"  {'PASS' if ok else 'FAIL'}  {tid:9} {name}" + ("" if ok else f"\n        got: {det}"))
+    npass = sum(r[2] for r in RESULTS)
+    print(f"\n{npass} of {len(RESULTS)} passed")
+    return npass == len(RESULTS)
+
+if __name__ == "__main__":
+    sys.exit(0 if asyncio.run(main(sys.argv[1] if len(sys.argv) > 1 else "index.html")) else 1)
