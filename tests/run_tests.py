@@ -13,11 +13,11 @@ import asyncio, sys, os
 from playwright.async_api import async_playwright
 
 MOCK = r"""
-(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,delay:{},alertList:[]};
+(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,skipN:[],skipD:[],delay:{},alertList:[]};
 const mk=()=>{const m=window.__m,per=[];const base=new Date();base.setHours(12,0,0,0);
  for(let i=0;i<m.nights;i++){const d=new Date(base);d.setDate(d.getDate()+i);const s=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-  if(m.days==null||i<m.days)per.push({startTime:s+"T06:00:00-05:00",isDaytime:true,temperature:m.high,name:"Day",shortForecast:"Sunny"});
-  per.push({startTime:s+"T18:00:00-05:00",isDaytime:false,temperature:m.lows&&m.lows[i]!=null?m.lows[i]:m.low,name:"Night",shortForecast:"Clear"});}return per};
+  if((m.days==null||i<m.days)&&!m.skipD.includes(i))per.push({startTime:s+"T06:00:00-05:00",isDaytime:true,temperature:m.high,name:"Day",shortForecast:"Sunny"});
+  if(!m.skipN.includes(i))per.push({startTime:s+"T18:00:00-05:00",isDaytime:false,temperature:m.lows&&m.lows[i]!=null?m.lows[i]:m.low,name:"Night",shortForecast:"Clear"});}return per};
 const zips={"606":["IL","Chicago","41.92","-87.65"],"941":["CA","San Francisco","37.77","-122.41"],"750":["TX","Dallas","32.78","-96.8"],"432":["OH","Columbus","39.96","-83.0"],"081":["NJ","Camden","39.93","-75.11"]};
 window.__calls=[];
 window.fetch=async(u,opt)=>{u=String(u);window.__calls.push(u);const sig=opt&&opt.signal;const m=window.__m;
@@ -47,7 +47,8 @@ class App:
     async def setm(s, **m):
         await s.pg.evaluate("m=>Object.assign(window.__m,m)", m)
     async def reset(s):
-        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, delay={}, alertList=[])
+        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, skipN=[], skipD=[], delay={}, alertList=[])
+        await s.pg.evaluate("(()=>{const c=document.getElementById('cw');c.value='u5';c.dispatchEvent(new Event('change'))})()")
         await s.pg.fill("#buf", "24"); await s.pg.dispatch_event("#buf", "change")
         await s.pg.click("#clr")
     async def check_ship(s, zip=None, st=None, day=0, man=None, wait=800, **m):
@@ -60,6 +61,10 @@ class App:
     async def view(s):
         return {k: await s.txt(v) for k, v in dict(flag="#flag", place="#place", verdict="#verdict", methods="#methods",
                 zipwarn="#zipwarn", alerts="#alist", cost="#ctab", cdet="#cdet", msg="#msg", mode="#mode").items()}
+    async def tags(s):
+        """{'GROUND': 'Suggested Arrives first', 'AIR': ''} from each card's own heading"""
+        h = await s.pg.eval_on_selector_all("#methods article h3", "e=>e.map(x=>[...x.querySelectorAll('.tag')].map(t=>t.textContent).join(' '))")
+        return {"GROUND": h[0] if h else "", "AIR": h[1] if len(h) > 1 else ""}
     async def calls(s):
         return len(await s.pg.evaluate("window.__calls"))
 
@@ -122,7 +127,8 @@ async def main(path):
 
         # ---------- shipping method
         await a.check_ship(zip="08108", lows=[55, 5, 5, 5, 5, 5, 5], low=5, high=60, day=0); v = await a.view()
-        check("SHIP-001", "Ground faster than Air -> recognize Ground", "stick with Ground" in v["verdict"] and "Suggested" in v["methods"].split("2nd Day Air")[0], v["verdict"])
+        t = await a.tags()
+        check("SHIP-001", "Ground faster than Air -> recognize Ground", "stick with Ground" in v["verdict"] and "Suggested" in t["GROUND"] and "Arrives first" in t["GROUND"] and "Hold" in t["AIR"], str(t) + " | " + v["verdict"])
         await a.check_ship(zip="08108", low=35, high=96, day=0); v = await a.view()
         check("SHIP-002", "Mixed risk near home doesn't call Air shorter", "shorter trip" not in v["verdict"] and "won't shorten" in v["verdict"], v["verdict"])
         await pg.fill("#buf", "48"); await pg.dispatch_event("#buf", "change")
@@ -130,7 +136,8 @@ async def main(path):
         await pg.fill("#buf", "48"); await pg.dispatch_event("#buf", "change"); await pg.click("button.go"); await pg.wait_for_timeout(800); v = await a.view()
         check("SHIP-003", "Both methods past pack life -> earlier day or hold", "earlier ship day or hold" in v["verdict"], v["verdict"])
         await a.check_ship(zip="60614", low=38, high=50); v = await a.view()
-        check("SHIP-004", "Ground past pack life, Air fits -> suggest Air", "stays within pack life" in v["verdict"] and "Suggested" in v["methods"].split("2nd Day Air")[1], v["verdict"])
+        t = await a.tags()
+        check("SHIP-004", "Ground past pack life, Air fits -> suggest Air", "stays within pack life" in v["verdict"] and "Suggested" in t["AIR"], str(t) + " | " + v["verdict"])
         await a.check_ship(zip="60614", low=38, high=50, day=wed); v = await a.view()
         check("SHIP-005", "Midweek ship to a 3-day state flags weekend in hub", "weekend" in v["methods"], v["methods"][:200])
 
@@ -151,6 +158,37 @@ async def main(path):
         await pg.fill("#buf", "24"); await pg.dispatch_event("#buf", "change")
         hrs = await safe(pg, "(()=>{const P={hours:91};return evalMethod({low:38,high:50,nightsCovered:true,daysCovered:true},P,5).lifeOver})()")
         check("BUF-003", "Exactly 96 hours counts as at or past pack life", hrs is True, str(hrs))
+
+        # ---------- v2.2.2: green Suggested must be earned (reviewer round 3)
+        ALERT = [{"properties": {"event": "Winter Storm Warning", "ends": "2026-12-20T18:00:00-06:00", "severity": "Severe", "headline": "Winter Storm Warning"}}]
+        await a.check_ship(zip="60614", low=38, high=50, skipN=[0, 1], skipD=[0, 1, 2]); t = await a.tags(); v = await a.view()
+        check("SHIP-101", "Air shorter, zero Air forecast -> no green", "Suggested" not in t["AIR"] and "Review" in t["AIR"] and "no forecast for the Air trip" in v["verdict"], str(t) + " | " + v["verdict"])
+        await a.check_ship(zip="08108", days=0, low=55, high=60); t = await a.tags()
+        check("SHIP-102", "Ground faster, missing daytime highs -> Review", "Review" in t["GROUND"] and "Suggested" not in t["GROUND"], str(t))
+        await a.check_ship(zip="08108", low=35, high=96); t = await a.tags()
+        check("SHIP-103", "Ground faster, mixed risk -> Review", "Review" in t["GROUND"] and "Suggested" not in t["GROUND"], str(t))
+        await a.check_ship(zip="60614", low=38, high=50, nights=2); t = await a.tags()
+        check("SHIP-104", "Air shorter, partial Air forecast -> Review", "Review" in t["AIR"] and "Suggested" not in t["AIR"], str(t))
+        await a.check_ship(zip="60614", low=55, high=70); t = await a.tags()
+        check("SHIP-105", "Complete acceptable forecast -> preferred service green", "Suggested" in t["GROUND"] and "Suggested" not in t["AIR"], str(t))
+        await a.check_ship(zip="43215", low=55, high=70, day=0); t = await a.tags(); v = await a.view()
+        same = await pg.eval_on_selector_all("#methods article dd:nth-of-type(2)", "e=>e.map(x=>x.textContent)")
+        check("SHIP-106", "Equal arrival -> no speed advantage claimed", len(set(same)) == 1 and "Arrives first" not in t["GROUND"] + t["AIR"] and "arrives first" not in v["verdict"].lower() and "before Ground" not in v["verdict"], str(same) + str(t) + v["verdict"])
+        await a.check_ship(zip="60614", low=55, high=70, alertList=ALERT); t = await a.tags()
+        check("WX-101", "Active alert, fine temperatures -> Review", "Review" in t["GROUND"] and "Suggested" not in t["GROUND"], str(t))
+        await a.check_ship(zip="60614", low=55, high=70, alerts="fail"); t = await a.tags()
+        check("WX-102", "Alert lookup failed, complete forecast -> Review", "Review" in t["GROUND"] and "Suggested" not in t["GROUND"], str(t))
+        await a.reset(); await a.setm(zip="fail", low=55, high=70); await pg.fill("#zip", "94103"); await pg.click("button.go"); await pg.wait_for_timeout(800)
+        await pg.click("#zuse"); await pg.wait_for_timeout(800); t = await a.tags(); v = await a.view()
+        check("ZIP-101", "Stand-in city, fine weather -> provisional (Review)", "stand-in" in v["place"] and "Stand-in forecast" in v["zipwarn"] and "Suggested" not in t["GROUND"] + t["AIR"], str(t))
+        await a.check_ship(zip="60614", low=38, high=50); t0 = await a.tags()
+        await pg.fill("#buf", "48"); await pg.dispatch_event("#buf", "change"); await pg.wait_for_timeout(200); t = await a.tags()
+        check("BUF-101", "Buffer pushes preferred past pack life -> re-evaluated", "Suggested" in t0["AIR"] and "Suggested" not in t["AIR"] and "Review" in t["AIR"], str(t0) + " -> " + str(t))
+        await pg.fill("#buf", "24"); await pg.dispatch_event("#buf", "change")
+        await a.check_ship(zip="60614", low=15, high=30); await pg.click("#cbtn button[data-b='L']"); await pg.wait_for_timeout(200); v = await a.view()
+        check("COST-101", "Box too small for the packs needed -> packaging note", "more packs than this box holds" in v["cdet"], v["cdet"][:200])
+        await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); v = await a.view()
+        check("COST-102", "Switching box resolves it -> note re-evaluated", "more packs than this box holds" not in v["cdet"], v["cdet"][:200])
 
         # ---------- alerts, time, version
         await a.check_ship(zip="60614", alerts="fail"); v = await a.view()

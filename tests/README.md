@@ -11,9 +11,9 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 
 | Group | What it covers |
 |---|---|
-| WX | Weather: unavailable, missing nights, missing days, mixed hot/cold, both-method hold, heat (complete and incomplete), normal cold, forecast-low override |
+| WX | Weather (101-102: alerts active or unchecked mean Review): unavailable, missing nights, missing days, mixed hot/cold, both-method hold, heat (complete and incomplete), normal cold, forecast-low override |
 | ZIP | ZIP lookup failure, stand-in only when chosen and only for that ZIP, edits during a check, newer check wins, Clear during a check, results marked old |
-| SHIP | Ground faster than Air, mixed risk near home, both past pack life, Air within pack life, weekend in hub |
+| SHIP | Ground faster than Air, mixed risk near home, both past pack life, Air within pack life, weekend in hub; 101-106: green Suggested only when earned (missing forecast, mixed risk, partial Air data, equal arrival) |
 | COST | Over-70 lb weight, unknown pack need shows pending |
 | BUF | Buffer recalculates without new lookups, no old ZIP prompt, exactly 96 hours counts |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
