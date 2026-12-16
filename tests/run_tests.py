@@ -190,6 +190,15 @@ async def main(path):
         await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); v = await a.view()
         check("COST-102", "Switching box resolves it -> note re-evaluated", "more packs than this box holds" not in v["cdet"], v["cdet"][:200])
 
+        # ---------- v2.2.3: buffer default 12 h, one-time switch from a saved 24
+        ctx = await b.new_context(); p2 = await ctx.new_page(); await p2.add_init_script(MOCK); await p2.goto(url); await p2.wait_for_timeout(300)
+        fresh = await p2.input_value("#buf")
+        await p2.evaluate("localStorage.setItem('jsb-shipcheck-buffer-v1','24');localStorage.removeItem('jsb-shipcheck-buf12-v1')"); await p2.reload(); await p2.wait_for_timeout(300)
+        moved = await p2.input_value("#buf")
+        await p2.fill("#buf", "24"); await p2.dispatch_event("#buf", "change"); await p2.reload(); await p2.wait_for_timeout(300)
+        kept = await p2.input_value("#buf"); await ctx.close()
+        check("BUF-004", "Buffer starts at 12 h; saved 24 switches once; her later choice is kept", fresh == "12" and moved == "12" and kept == "24", f"fresh={fresh} moved={moved} kept={kept}")
+
         # ---------- alerts, time, version
         await a.check_ship(zip="60614", alerts="fail"); v = await a.view()
         check("ALR-001", "Failed alert checks say 'Couldn't check'", "Couldn't check weather alerts" in v["alerts"], v["alerts"][:120])
