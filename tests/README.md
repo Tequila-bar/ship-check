@@ -1,6 +1,6 @@
 # Ship Check regression tests
 
-Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. Test helpers clear the app's forecast cache whenever they change the simulated weather. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
+Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. The suite runs on a fixed ordinary date (Tue Apr 13, 2027) so results don't depend on the season; date-specific tests set their own date. Test helpers clear the app's forecast cache whenever they change the simulated weather. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
 
 ```
 pip install playwright && playwright install chromium
@@ -35,6 +35,12 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | HOL | Holiday Update refreshes trips without a reload; saved list shapes the ship-day menu at startup |
 | CACHE | Reuses a recent forecast, shows its time, Refresh forces a new one, failed refresh keeps the last good copy (no green) |
 | RATE | UPS rate date shown; out-of-date warning once 2027 rates start |
+| CACHE-101..106 | Stale alerts labeled and on Review; a failed refresh stays on Review until one works; no forecast copy over 6 hours old; Clementon refresh failure |
+| EXP | Delay-buffer nights: 10-49°F gets heat packs planned, below 10°F means Review; no contradictory packing text; unknown late night not green |
+| HOR | Trip past the 7-day forecast says how far the forecast reaches |
+| HIST | Peak season adds Cyber Monday-week trips to the protective estimate (TX 5, NJ 3) |
+| RATE-101 | 2027 rate warning follows the ship date |
+| CI-101 | Workflow uses bash with pipefail and always keeps the results (also proven by a deliberate failing run on a temporary branch, Dec 17, 2026) |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.

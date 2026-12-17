@@ -1,29 +1,39 @@
 name: Ship Check tests
 # Runs the full regression suite (tests/run_tests.py) on every update to the app or tests,
 # and on demand from the Actions tab. Results are public on the repo's Actions page.
+# v2.4.1: bash with pipefail, so a failed test run turns the job red even through `tee`.
 on:
   push:
     paths: ["index.html", "tests/**", ".github/workflows/tests.yml"]
   pull_request:
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install Playwright + Chromium
+      - name: Install Playwright and Chromium
         run: |
           pip install playwright==1.49.1
           python -m playwright install --with-deps chromium
-      - name: Run the regression suite
-        run: python tests/run_tests.py index.html | tee test-results.txt
-      - name: Save the results
+      - name: Run regression suite
+        shell: bash
+        run: |
+          set -eo pipefail
+          python -u tests/run_tests.py index.html 2>&1 | tee test-results.txt
+      - name: Save test results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-results
+          name: test-results-${{ github.run_number }}
           path: test-results.txt
+          retention-days: 30
+          if-no-files-found: warn

@@ -62,6 +62,8 @@ class App:
         if man is not None: await s.pg.fill("#man", str(man))
         await s.pg.select_option("#day", index=day)
         await s.pg.click("button.go"); await s.pg.wait_for_timeout(wait)
+    async def setbuf(s, v):
+        await s.pg.fill("#buf", v); await s.pg.dispatch_event("#buf", "change"); await s.pg.wait_for_timeout(300)
     async def view(s):
         return {k: await s.txt(v) for k, v in dict(flag="#flag", place="#place", verdict="#verdict", methods="#methods",
                 zipwarn="#zipwarn", alerts="#alist", cost="#ctab", cdet="#cdet", msg="#msg", mode="#mode").items()}
@@ -72,11 +74,17 @@ class App:
     async def calls(s):
         return len(await s.pg.evaluate("window.__calls"))
 
+import datetime as _dtb
+BASE_DAY = _dtb.datetime(2027, 4, 13, 14, 0, tzinfo=_dtb.timezone.utc)
+
 async def main(path):
     url = "file://" + os.path.abspath(path)
     async with async_playwright() as p:
         b = await p.chromium.launch()
         pg = await b.new_page(viewport={"width": 1100, "height": 1200})
+        # v2.4.1: the general suite runs on a fixed ordinary (non-peak, no-holiday) date, Tue Apr 13, 2027 10 AM ET,
+        # so results don't change with the season the suite happens to run in. Date-specific tests set their own date.
+        await pg.clock.set_fixed_time(BASE_DAY)
         errs = []; pg.on("pageerror", lambda e: errs.append(str(e)))
         await pg.add_init_script(MOCK); await pg.goto(url); await pg.wait_for_timeout(300)
         a = App(pg)
@@ -130,7 +138,7 @@ async def main(path):
         check("ZIP-007", "Changing ship day marks results as old", "stale" in await pg.evaluate("document.getElementById('res').className"))
 
         # ---------- shipping method
-        await a.check_ship(zip="08108", lows=[55, 5, 5, 5, 5, 5, 5], low=5, high=60, day=0); v = await a.view()
+        await a.check_ship(zip="08108", lows=[55, 5, 5, 5, 5, 5, 5], low=5, high=60, day=0); await a.setbuf("0"); v = await a.view()
         t = await a.tags()
         check("SHIP-001", "Ground faster than Air -> recognize Ground", "stick with Ground" in v["verdict"] and "Suggested" in t["GROUND"] and "Arrives first" in t["GROUND"] and "Hold" in t["AIR"], str(t) + " | " + v["verdict"])
         await a.check_ship(zip="08108", low=35, high=96, day=0); v = await a.view()
@@ -196,7 +204,7 @@ async def main(path):
 
         # ---------- v2.3: Clementon pickup weather
         await a.check_ship(zip="60614", low=55, high=70, olow=28); t = await a.tags(); v = await a.view()
-        check("ORG-001", "(= reviewer ORG-105) Cold first night in Clementon -> heat packs, named, shown as night 1 of the timeline", "Clementon" in v["verdict"] and "h14 \u00b7 28\u00b0F" in v["methods"], v["verdict"][:200])
+        check("ORG-001", "(= reviewer ORG-105) Cold first night in Clementon -> heat packs, named, shown as night 1 of the timeline", "Clementon" in v["verdict"] and "~14 hrs \u00b7 28\u00b0F forecast" in v["methods"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70, ohigh=95); t = await a.tags(); v = await a.view()
         check("ORG-002", "(= reviewer ORG-106) Hot pickup afternoon in Clementon -> heat flagged", "Clementon" in v["verdict"] and "95" in v["verdict"] and "Suggested" not in t["GROUND"] + t["AIR"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70, onws="fail"); t = await a.tags(); v = await a.view()
@@ -249,10 +257,10 @@ async def main(path):
         await a.setm(low=5, high=20); await pg.click("button.go"); await pg.wait_for_timeout(800); pk = await a.txt("#pkg")
         check("PKG-102", "Invalid weight doesn't freeze the packaging line", "hold" in pk.lower() and "OK" not in pk, pk)
         await pg.evaluate("(()=>{const c=document.getElementById('cw');c.value='u5';c.dispatchEvent(new Event('change'))})()")
-        await a.check_ship(zip="60614", lows=[55, 55, 5, 5, 5, 5, 5], low=5, high=60); pk = await a.txt("#pkg"); t = await a.tags()
+        await a.check_ship(zip="60614", lows=[55, 55, 5, 5, 5, 5, 5], low=5, high=60); await a.setbuf("0"); pk = await a.txt("#pkg"); t = await a.tags()
         gl = pk.split("2nd Day Air")[0] if "2nd Day Air" in pk else pk; al = pk.split("2nd Day Air")[1] if "2nd Day Air" in pk else ""
         check("PKG-103", "Ground hold, Air fine -> packaging shown for each service", "hold" in gl.lower() and "OK" in al and "Hold" in t["GROUND"], pk + str(t))
-        await a.check_ship(zip="60614", lows=[38, 38, 20, 20, 20, 20, 20], low=20, high=45); await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); pk = await a.txt("#pkg")
+        await a.check_ship(zip="60614", lows=[38, 38, 38, 20, 20, 20, 20], low=20, high=45); await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); pk = await a.txt("#pkg")
         gl = pk.split("2nd Day Air")[0]; al = pk.split("2nd Day Air")[1] if "2nd Day Air" in pk else ""
         check("PKG-104", "Air's own pack count shown (M box: Ground 2, Air 1)", "2 heat packs" in gl and "1 heat pack" in al, pk)
         await a.reset(); await a.setm(low=55, high=65); await pg.select_option("#st", "AK"); await pg.click("button.go"); await pg.wait_for_timeout(800); pk = await a.txt("#pkg")
@@ -332,7 +340,7 @@ async def main(path):
         check("TIME-006", "Daylight saving (Mar 14) mid-trip: Wed -> Mon Mar 15, 5 calendar days, about 137 h", "Mar 15" in gd and "about 137 h" in gd, gd[:220])
         # phones: every width checked, hold + review tiles
         for w, ids in ((320, ("MOB-001", "MOB-002")), (390, ("MOB-003", "MOB-004")), (360, ("MOB-005", None)), (430, ("MOB-006", None))):
-            ctxm = await b.new_context(viewport={"width": w, "height": 800}); pm = await ctxm.new_page(); await pm.add_init_script(MOCK); await pm.goto(url); await pm.wait_for_timeout(300)
+            ctxm = await b.new_context(viewport={"width": w, "height": 800}); pm = await ctxm.new_page(); await pm.clock.set_fixed_time(BASE_DAY); await pm.add_init_script(MOCK); await pm.goto(url); await pm.wait_for_timeout(300)
             over = []; clip = []
             for setup in ({"low": 5, "high": 20}, {"low": 35, "high": 96}):
                 await pm.evaluate("m=>{Object.assign(window.__m,m);localStorage.removeItem('jsb-shipcheck-cache-v1')}", setup); await pm.fill("#zip", "60614"); await pm.click("button.go"); await pm.wait_for_timeout(900)
@@ -365,7 +373,7 @@ async def main(path):
         check("FIN-110", "Box too small for the packs -> profit pending, says pick another box", profit_pending(cs[0]) and "box" in cs[0].lower().split("profit after platform fees")[1], cs[0][-220:])
         await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); cs = await cards()
         check("FIN-111", "Switch to a box that works -> profit calculated", profit_number(cs[0]), cs[0][-200:])
-        await a.check_ship(zip="60614", low=38, high=50, skipN=[2], skipD=[3]); cs = await cards(); t = await a.tags()
+        await a.check_ship(zip="60614", low=38, high=50, skipN=[3], skipD=[3]); cs = await cards(); t = await a.tags()
         check("FIN-112", "Ground incomplete, Air complete -> Ground profit pending, Air calculated", profit_pending(cs[0]) and profit_number(cs[1]), str([c[-140:] for c in cs]))
         await a.check_ship(zip="60614", low=35, high=96); cs = await cards()
         check("FIN-113", "Mixed risk -> both cards provisional, profit pending", all("provisional" in c.lower() and profit_pending(c) for c in cs), str([c[-160:] for c in cs]))
@@ -389,6 +397,7 @@ async def main(path):
             out = {"opts": await pf.eval_on_selector_all("#day option", "o=>o.map(x=>x.textContent)"),
                    "g": (await pf.eval_on_selector_all("#methods article", "e=>e.map(x=>x.innerText)") or [""])[0],
                    "data": await pf.evaluate("Object.assign({}, document.getElementById('res').dataset)"),
+                   "v": await pf.evaluate("(document.getElementById('verdict')||{}).innerText||''"),
                    "cost": await pf.evaluate("(document.getElementById('cost')||{}).innerText||''")}
             if click_update:
                 await pf.click("#hupd"); await pf.wait_for_timeout(400)
@@ -397,7 +406,7 @@ async def main(path):
             await ctx.close(); return out
         MON8 = _dt.datetime(2027, 3, 8, 15, 0, tzinfo=UTC)
         r = await frozen2(MON8, setup={"lows": [30, 60, 60, 60, 60, 60, 60], "low": 60, "high": 70})
-        check("TL-001", "Long trip, cold only night 1 (inside pack life) -> green allowed, timeline shown", r["data"].get("groundTag") == "SUGGESTED" and "h14" in r["g"] and "pack" in r["g"].lower(), str(r["data"]) + " | " + r["g"][:300])
+        check("TL-001", "Long trip, cold only night 1 (inside pack life) -> green allowed, timeline shown", r["data"].get("groundTag") == "SUGGESTED" and "~14 hrs" in r["g"] and "rated life" in r["g"].lower(), str(r["data"]) + " | " + r["g"][:300])
         check("TL-002", "Same trip keeps the conservative note: runs past pack life, but no cold night after it", "past" in r["g"].lower() and "96" in r["g"], r["g"][:400])
         r = await frozen2(MON8, setup={"lows": [60, 60, 60, 60, 30, 60, 60], "low": 60, "high": 70})
         check("TL-003", "Cold night after the pack runs out -> Ground not green (Air suggested instead)", r["data"].get("groundTag") != "SUGGESTED" and r["data"].get("preferred") in ("AIR", "HOLD"), str(r["data"]) + " | " + r["g"][:300])
@@ -438,6 +447,61 @@ async def main(path):
         check("CACHE-002", "Refresh fails -> keeps last good forecast, says so, no green", "refresh failed" in (sub + v["verdict"]).lower() and gt != "SUGGESTED" and "Weather unavailable" not in v["flag"], sub + " | " + gt + " | " + v["flag"])
         await a.setm(nws="ok", onws="ok")
 
+        # ---------- v2.4.1: stale data, delay-buffer exposure, peak season, rate by ship date, CI
+        def age(prefix, secs):  # make cached entries older without changing the simulated weather
+            return pg.evaluate("([p,s])=>{const k='jsb-shipcheck-cache-v1';const c=JSON.parse(localStorage.getItem(k)||'{}');for(const [n,x] of Object.entries(c))if(n.startsWith(p))x.t-=s*1000;localStorage.setItem(k,JSON.stringify(c))}", [prefix, secs])
+        async def again(): await pg.click("button.go"); await pg.wait_for_timeout(800)
+        await a.check_ship(zip="60614", low=60, high=70); gt0 = await res_attr("groundTag")
+        await pg.evaluate("window.__m.alerts='fail'"); await age("al:", 6 * 60); await again()
+        gt1 = await res_attr("groundTag"); al = await a.txt("#alist")
+        check("CACHE-101", "No-alert check expires and the alert refresh fails -> Review, labeled, no 'no alerts right now'", gt0 == "SUGGESTED" and gt1 != "SUGGESTED" and "couldn't refresh weather alerts" in al.lower() and "No winter" not in al, f"{gt0} -> {gt1} | {al[:200]}")
+        ws = [{"properties": {"event": "Winter Storm Warning", "headline": "Winter Storm Warning", "severity": "Severe", "ends": "2027-04-14T06:00:00-05:00"}}]
+        await a.check_ship(zip="60614", low=60, high=70, alertList=ws)
+        await pg.evaluate("window.__m.alerts='fail'"); await age("al:", 6 * 60); await again(); al = await a.txt("#alist")
+        check("CACHE-102", "Active alert, then refresh fails -> alert still shown, marked as from the last good check", "Winter Storm Warning" in al and "last good check" in al.lower(), al[:250])
+        await a.check_ship(zip="60614", low=60, high=70)
+        await pg.evaluate("window.__m.nws='fail'"); await pg.click("#wxref"); await pg.wait_for_timeout(800); await again()
+        gt = await res_attr("groundTag"); sub = await a.txt("#placesub")
+        check("CACHE-103", "Forecast refresh fails, same search again -> still Review (not green again)", gt != "SUGGESTED" and "refresh failed" in sub.lower(), gt + " | " + sub)
+        await pg.evaluate("window.__m.nws='ok'"); await again(); gt = await res_attr("groundTag"); sub = await a.txt("#placesub")
+        check("CACHE-104", "Weather service back -> successful refresh restores green", gt == "SUGGESTED" and "refresh failed" not in sub.lower(), gt + " | " + sub)
+        await a.check_ship(zip="60614", low=60, high=70)
+        await age("", 7 * 3600); await pg.evaluate("window.__m.nws='fail';window.__m.onws='fail'"); await again()
+        st_ = await res_attr("status"); gt = await res_attr("groundTag"); sub = await a.txt("#placesub")
+        check("CACHE-105", "Last good forecast over 6 hours old -> not used (no forecast), not green", st_ == "UNKNOWN" and gt != "SUGGESTED" and "last good forecast" not in sub.lower(), f"{st_} {gt} | {sub}")
+        await a.check_ship(zip="60614", low=60, high=70)
+        await age("fc:", 31 * 60); await pg.evaluate("window.__m.onws='fail'"); await again()
+        gt = await res_attr("groundTag"); sub = await a.txt("#placesub")
+        check("CACHE-106", "Clementon refresh fails while the buyer's works -> Review", gt != "SUGGESTED" and "refresh failed" in sub.lower(), gt + " | " + sub)
+        await a.setm(nws="ok", onws="ok", alerts="ok")
+        # delay-buffer exposure (reviewer's New Jersey case: 1-day trip, 12-hour buffer reaches the second night)
+        await a.check_ship(zip="08108", lows=[55, 5, 55, 55, 55, 55, 55], low=55, high=60); await a.setbuf("12")
+        v = await a.view(); gt = await res_attr("groundTag"); pk = await a.txt("#pkg"); gl = pk.split("2nd Day Air")[0]
+        check("EXP-101", "Cold night only in the delay buffer -> Ground not green, verdict explains it", gt != "SUGGESTED" and "delay buffer" in v["verdict"] and "5\u00b0F" in v["verdict"] and "No heat pack needed" not in v["verdict"], gt + " | " + v["verdict"][:300])
+        check("EXP-102", "Below 10\u00b0F only in the buffer -> Review (not Hold), packaging says why", gt == "REVIEW" and "runs late" in gl and "HOLD" not in gl, gt + " | " + gl)
+        await a.check_ship(zip="08108", lows=[55, 30, 55, 55, 55, 55, 55], low=55, high=60); await a.setbuf("12")
+        v = await a.view(); gt = await res_attr("groundTag")
+        check("EXP-105", "10-49\u00b0F only in the buffer -> heat packs planned for it, green still allowed", gt == "SUGGESTED" and "delay buffer" in v["verdict"] and "No heat pack needed" not in v["verdict"], gt + " | " + v["verdict"][:300])
+        r = await frozen2(MON8, setup={"lows": [55, 55, 55, 55, 30, 55, 55], "low": 55, "high": 70})
+        r5 = await frozen2(MON8, setup={"lows": [55, 55, 55, 55, 5, 55, 55], "low": 55, "high": 70})
+        check("EXP-103", "Warm trip, cold night after pack life (in the buffer) -> no 'no heat pack needed' contradiction", all("No heat pack needed" not in x["v"] and x["data"].get("groundTag") != "SUGGESTED" for x in (r, r5)) and "late night" in r["v"] and "runs late" in r5["v"], r["v"][:250] + " || " + r5["v"][:250])
+        r = await frozen2(MON8, setup={"nights": 4, "lows": [55, 55, 55, 55], "low": 55, "high": 70})
+        check("EXP-104", "Delay night past pack life not in the forecast -> not green", r["data"].get("groundTag") != "SUGGESTED", str(r["data"]))
+        # forecast horizon wording
+        r = await frozen2(MON8, setup={"nights": 3, "low": 55, "high": 70})
+        check("HOR-001", "Trip runs past the 7-day forecast -> says how far the forecast reaches, not 'missing'", "weather service forecasts through" in r["v"].lower() and "Forecast is missing" not in r["v"], r["v"][:250])
+        # peak season protective transit
+        pk = await safe(pg, "(()=>{const o=transitFor('TX',new Date('2027-04-13T12:00:00')),p=transitFor('TX',new Date('2026-12-21T12:00:00')),j=transitFor('NJ',new Date('2026-12-21T12:00:00'));return [o.protective,o.peakUp,p.protective,p.peakUp,j.protective].join(',')})()")
+        check("HIST-101", "Texas, ordinary season: typical 3, protective 4", str(pk).startswith("4,false"), str(pk))
+        check("HIST-102", "Peak season counts Cyber Monday-week trips: Texas 5, New Jersey 3", str(pk).endswith("5,true,3"), str(pk))
+        r = await frozen2(_dt.datetime(2026, 12, 17, 18, 0, tzinfo=UTC), setup={"low": 55, "high": 70})
+        check("HIST-103", "Card shows the peak-season protective estimate", "5 protective (peak season)" in r["g"], r["g"][:300])
+        check("RATE-101", "Ship date on/after the 2027 rate change (picked before it) -> estimated-rate warning", "on or after ups's 2027 rate change" in r["cost"].lower(), r["cost"][:300])
+        # CI: the GitHub workflow must turn red when a test fails
+        wf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "tests.yml")
+        wf = open(wf_path).read() if os.path.exists(wf_path) else ""
+        check("CI-101", "GitHub workflow passes a failed test run through (bash with pipefail) and keeps the results", "pipefail" in wf and "shell: bash" in wf and "if: always()" in wf, "workflow not found" if not wf else wf[-200:])
+
         # ---------- v2.3: transit table from her 98 deliveries
         got = {}
         for stc in ["AZ", "CA", "MA", "VA", "MO", "NJ"]:
@@ -448,7 +512,7 @@ async def main(path):
         check("TRANSIT-001", "Ground days updated from her deliveries", all(got[k].startswith(v) for k, v in exp.items()), str(got))
 
         # ---------- v2.2.3: buffer default 12 h, one-time switch from a saved 24
-        ctx = await b.new_context(); p2 = await ctx.new_page(); await p2.add_init_script(MOCK); await p2.goto(url); await p2.wait_for_timeout(300)
+        ctx = await b.new_context(); p2 = await ctx.new_page(); await p2.clock.set_fixed_time(BASE_DAY); await p2.add_init_script(MOCK); await p2.goto(url); await p2.wait_for_timeout(300)
         fresh = await p2.input_value("#buf")
         await p2.evaluate("localStorage.setItem('jsb-shipcheck-buffer-v1','24');localStorage.removeItem('jsb-shipcheck-buf12-v1')"); await p2.reload(); await p2.wait_for_timeout(300)
         moved = await p2.input_value("#buf")
