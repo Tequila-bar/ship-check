@@ -275,6 +275,67 @@ async def main(path):
             got[stc] = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent).join(' | ')")
         check("TRANSIT-002", "VA and IA back to 2 days, card shows her history (VA 1-4 days, 4 trips)", got["VA"].split(" | ")[2].startswith("2") and got["IA"].split(" | ")[2].startswith("2") and "4 trips" in got["VA"], str(got)[:300])
 
+        # ---------- v2.3.2: reviewer round 6
+        async def res_attr(k):
+            return await pg.evaluate(f"(document.getElementById('res').dataset['{k}'])||''")
+        await a.check_ship(zip="08108", low=55, high=65, ohigh=96); pk = await a.txt("#pkg"); gt = await res_attr("groundTag")
+        check("PKG-106", "Service Review for heat -> packaging never says suggested", "(suggested)" not in pk and "(review)" in pk and gt == "REVIEW", pk + " | tag=" + gt)
+        await a.check_ship(zip="08108", low=55, high=65, onws="fail"); pk = await a.txt("#pkg")
+        check("PKG-107", "Clementon missing -> packaging pending, no suggestion", "(suggested)" not in pk and "pending" in pk.lower(), pk)
+        await a.check_ship(zip="60614", low=5, high=20); pk = await a.txt("#pkg"); gt = await res_attr("groundTag")
+        check("PKG-108", "Service on hold -> packaging says (hold), never suggested", "(suggested)" not in pk and "(hold)" in pk and gt == "HOLD", pk + " | tag=" + gt)
+        await a.check_ship(zip="60614", low=55, high=70, alertList=ALERT); pk = await a.txt("#pkg")
+        check("PKG-109", "Active weather alert -> packaging shows the service review", "(suggested)" not in pk and "(review)" in pk, pk)
+        await a.check_ship(zip="60614", low=60, high=75, onws="fail"); v = await a.view()
+        check("FIN-105", "Clementon missing, warm buyer -> heat pack cost pending", "pending" in v["cdet"].lower() and "none needed" not in v["cdet"].lower(), v["cdet"][:300])
+        await a.check_ship(zip="60614", low=38, high=50, onws="fail"); v = await a.view()
+        check("FIN-106", "Clementon missing, cold buyer -> minimum cost only (at least)", "at least" in v["cdet"].lower(), v["cdet"][:300])
+        check("FIN-107", "Pack count not final -> no definitive profit", "profit after platform fees" not in v["cdet"].lower() or "pending" in v["cdet"].lower().split("profit after platform fees")[1][:40], v["cdet"][-300:])
+        if await pg.query_selector("#pchg"):
+            await a.check_ship(zip="60614", low=26, high=45); await pg.fill("#pchg", "0"); await pg.dispatch_event("#pchg", "change"); await pg.wait_for_timeout(200); v = await a.view()
+            check("FIN-108", "Zero buyer charge -> no NaN/Infinity margin", not any(x in v["cdet"] for x in ("NaN", "Infinity")) and "-$" in v["cdet"], v["cdet"][-300:])
+            await pg.fill("#pchg", "6"); await pg.dispatch_event("#pchg", "change")
+        import re as _re, json as _json
+        html = open(path, encoding="utf-8").read()
+        mh = _re.search(r"const HIST=(\{.*?\});", html); mm = _re.search(r"const HIST_META=(\{.*?\});", html)
+        if mh and mm:
+            H = _json.loads(mh.group(1)); MT = _json.loads(mm.group(1)); ground = sum(v[0] for v in H.values())
+            others = sum(v for k, v in MT.items() if k not in ("measured", "ground"))
+            check("DATA-001", "History reconciles: Ground trips + other services = measured", ground == MT["ground"] and ground + others == MT["measured"], f"ground={ground} meta={MT}")
+        else:
+            check("DATA-001", "History reconciles: Ground trips + other services = measured", False, "no HIST_META in app")
+        await a.reset(); await pg.select_option("#st", "GA"); await pg.click("button.go"); await pg.wait_for_timeout(700)
+        gcard = await pg.eval_on_selector_all("#methods article:first-child", "e=>e.map(x=>x.innerText).join(' ')")
+        check("DATA-002", "Estimate outside her history -> flagged on the card", "outside her history" in gcard.lower(), gcard[:300])
+        await a.reset(); await pg.fill("#buf", "12"); await pg.dispatch_event("#buf", "change"); await pg.fill("#zip", "60614"); await pg.select_option("#day", index=0); await pg.click("button.go"); await pg.wait_for_timeout(700)
+        g12 = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent).join(' | ')")
+        await pg.fill("#buf", "24"); await pg.dispatch_event("#buf", "change"); await pg.wait_for_timeout(200)
+        g24 = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent).join(' | ')")
+        mon = days[0].startswith("Mon")
+        check("BUF-005", "12-hour buffer, 3-day Ground from Monday -> about 89 h", (not mon) or "about 89 h" in g12, g12[:200])
+        check("BUF-006", "24-hour buffer, same trip -> about 101 h", (not mon) or "about 101 h" in g24, g24[:200])
+        # phones: 320 px, hold + review tiles
+        for w in (320, 390):
+            ctxm = await b.new_context(viewport={"width": w, "height": 800}); pm = await ctxm.new_page(); await pm.add_init_script(MOCK); await pm.goto(url); await pm.wait_for_timeout(300)
+            over = []; clip = []
+            for setup in ({"low": 5, "high": 20}, {"low": 35, "high": 96}):
+                await pm.evaluate("m=>Object.assign(window.__m,m)", setup); await pm.fill("#zip", "60614"); await pm.click("button.go"); await pm.wait_for_timeout(900)
+                over.append(await pm.evaluate("document.documentElement.scrollWidth - window.innerWidth"))
+                clip += await pm.eval_on_selector_all(".packs b, .tag, .prow", "e=>e.filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent)")
+            await ctxm.close()
+            if w == 320:
+                check("MOB-001", "320 px phone: no sideways scrolling", max(over) <= 0, str(over))
+                check("MOB-002", "Hold/Review tiles, tags and packaging text fully visible", not clip, str(clip[:5]))
+        # fixed calendar: Mon Mar 8, 2027, 10 AM Eastern
+        import datetime as _dt
+        ctxt = await b.new_context(); pt = await ctxt.new_page(); await pt.clock.set_fixed_time(_dt.datetime(2027, 3, 8, 15, 0, tzinfo=_dt.timezone.utc))
+        await pt.add_init_script(MOCK); await pt.goto(url); await pt.wait_for_timeout(300)
+        d0 = (await pt.eval_on_selector_all("#day option", "o=>o.map(x=>x.textContent)"))[0]
+        await pt.fill("#zip", "60614"); await pt.click("button.go"); await pt.wait_for_timeout(900)
+        arr = (await pt.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent)"))[1]
+        await ctxt.close()
+        check("TIME-002", "Fixed calendar (Mon Mar 8, 2027): ship Mon, IL Ground arrives Thu Mar 11", d0.startswith("Mon") and "Mar 8" in d0 and "Mar 11" in arr, f"{d0} -> {arr}")
+
         # ---------- v2.3: transit table from her 98 deliveries
         got = {}
         for stc in ["AZ", "CA", "MA", "VA", "MO", "NJ"]:

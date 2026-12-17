@@ -23,6 +23,13 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | ORG-101..104 | Clementon missing, buyer forecast down with typed low, blank temperatures |
 | PKG | Packaging per service, refreshed for every order even when cost can't be priced (Alaska, over 70 lb) |
 | FIN | Heat pack profit after platform fees: 96 h, 72 h, separate costs, zero fee |
+| PKG-106..109 / FIN-105..108 | Packaging labels match the service tags; cost and profit wait for a final pack count |
+| DATA | History reconciles (89 Ground + 9 other = 98); estimate outside her history is flagged |
+| BUF-005/006 | 12- and 24-hour buffers on a 3-day Ground trip (89 h, 101 h) |
+| MOB | 320 and 390 px phones: no sideways scroll, tile text fully visible |
+| TIME-002 | Frozen calendar (Mon Mar 8, 2027) so results never depend on the run date |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.
+
+Newer tests read the hidden decision labels on the results (`data-status`, `data-ground-tag`, `data-air-tag`, `data-preferred`, `data-complete`), so wording can improve without breaking tests.
