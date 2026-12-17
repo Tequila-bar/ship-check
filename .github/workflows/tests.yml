@@ -1,0 +1,29 @@
+name: Ship Check tests
+# Runs the full regression suite (tests/run_tests.py) on every update to the app or tests,
+# and on demand from the Actions tab. Results are public on the repo's Actions page.
+on:
+  push:
+    paths: ["index.html", "tests/**", ".github/workflows/tests.yml"]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Playwright + Chromium
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium
+      - name: Run the regression suite
+        run: python tests/run_tests.py index.html | tee test-results.txt
+      - name: Save the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results.txt
