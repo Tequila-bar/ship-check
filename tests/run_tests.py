@@ -497,6 +497,39 @@ async def main(path):
         r = await frozen2(_dt.datetime(2026, 12, 17, 18, 0, tzinfo=UTC), setup={"low": 55, "high": 70})
         check("HIST-103", "Card shows the peak-season protective estimate", "5 protective (peak season)" in r["g"], r["g"][:300])
         check("RATE-101", "Ship date on/after the 2027 rate change (picked before it) -> estimated-rate warning", "on or after ups's 2027 rate change" in r["cost"].lower(), r["cost"][:300])
+        # ---------- v2.4.2: one decision everywhere, two-temperature badge, afternoons after pack life, peak explanation
+        async def gcard(): return ((await pg.eval_on_selector_all("#methods article", "e=>e.map(x=>x.innerText)")) or [""])[0]
+        async def delay_case(dl):
+            await a.check_ship(zip="08108", lows=[55, dl, 55, 55, 55, 55, 55], low=55, high=60); await a.setbuf("12")
+            return await a.view(), await res_attr("groundTag"), await gcard(), await a.txt("#pkg"), await a.txt("#ctab")
+        v, gt, gc, pk, ct = await delay_case(9); gl = pk.split("2nd Day Air")[0]
+        tiles = gc.split("Night by night")[-1]
+        check("DELAY-201", "On time 55\u00b0F, delayed 9\u00b0F -> Review everywhere (service, badge, packaging)", gt == "REVIEW" and v["flag"].startswith("Review") and "REVIEW" in gl, f"{gt} | {v['flag']} | {gl}")
+        check("DELAY-205", "Delay-only extreme cold -> no Hold tile on the Ground card", "hold" not in tiles.lower() and "review" in tiles.lower(), tiles[-200:])
+        check("DELAY-206", "No 'hold heat packs fit' wording in packaging, and the reason isn't repeated", "hold" not in gl.lower() and "heat packs fit" not in gl and gl.count("runs late") == 1, gl)
+        gcol = await pg.evaluate("[...document.querySelectorAll('#ctab tr')].map(r=>r.cells).filter(c=>c&&c.length>=4&&c[0].tagName==='TD').map(c=>c[2].innerText)")
+        check("FIN-201", "Delay-only extreme cold -> Ground pack cost pending, no 'hold' in the Ground column (Air's own trip can still hold)", bool(gcol) and all("+ packs" in c and "hold" not in c.lower() for c in gcol), str(gcol))
+        check("UI-202", "Badge names both lows when the delay night is colder", "on time 55\u00b0F" in v["flag"] and "if delayed 9\u00b0F" in v["flag"], v["flag"])
+        v, gt, gc, pk, ct = await delay_case(10)
+        check("DELAY-202", "Delayed 10\u00b0F -> heat packs evaluated (counts, not Review/Hold tiles)", any(ch.isdigit() for ch in gc.split("Night by night")[-1]) and "No heat pack needed" not in v["verdict"] and not v["flag"].startswith("Review"), v["flag"] + " | " + v["verdict"][:200])
+        v, gt, gc, pk, ct = await delay_case(49)
+        check("DELAY-203", "Delayed 49\u00b0F -> heat pack required (1 per box), green allowed", gt == "SUGGESTED" and "1 heat pack" in pk.split("2nd Day Air")[0], gt + " | " + pk[:200])
+        check("UI-201", "Delay night changes the picture -> badge shows on-time and delayed lows", "on time 55\u00b0F" in v["flag"] and "if delayed 49\u00b0F" in v["flag"], v["flag"])
+        v, gt, gc, pk, ct = await delay_case(50)
+        check("DELAY-204", "Delayed 50\u00b0F -> no heat pack needed", "No heat pack needed" in v["verdict"] and gt == "SUGGESTED", gt + " | " + v["verdict"][:200])
+        await a.check_ship(zip="08108", lows=[55, 55, 55, 55, 55, 55, 55], low=55, high=60, skipN=[1]); await a.setbuf("12"); gt = await res_attr("groundTag")
+        check("EXP-201", "Delay-buffer night not in the forecast -> Review", gt != "SUGGESTED", gt)
+        # failed forecast refresh -> profit pending; recovery -> profit back
+        await a.check_ship(zip="60614", low=35, high=55); cs0 = await cards()
+        await pg.evaluate("window.__m.nws='fail'"); await pg.click("#wxref"); await pg.wait_for_timeout(800); cs1 = await cards()
+        check("FIN-202", "Forecast refresh failed -> heat pack profit pending (says why)", profit_number(cs0[0]) and profit_pending(cs1[0]) and "refresh failed" in cs1[0].lower(), cs1[0][-220:])
+        await pg.evaluate("window.__m.nws='ok'"); await pg.click("button.go"); await pg.wait_for_timeout(800); cs2 = await cards()
+        check("FIN-203", "Forecast back -> profit calculated again", profit_number(cs2[0]), cs2[0][-200:])
+        # cold afternoon after the pack runs out (reviewer's hour 86-100 case)
+        r = await frozen2(MON8, setup={"lows": [55, 55, 55, 40, 55, 55, 55], "low": 55, "high": 45})
+        check("EXP-202", "Cold night just before pack life, cold afternoon after it -> not green, afternoon shown", r["data"].get("groundTag") != "SUGGESTED" and "afternoon" in r["g"] and "high 45\u00b0F forecast" in r["g"], str(r["data"]) + " | " + r["g"][-300:])
+        r = await frozen2(_dt.datetime(2026, 12, 17, 18, 0, tzinfo=UTC), zip_="08108", setup={"low": 55, "high": 60})
+        check("PEAK-201", "New Jersey peak estimate explains itself (Cyber Monday week, planned through day 3)", "Cyber Monday week" in r["g"] and "through day 3" in r["g"], r["g"][:400])
         # CI: the GitHub workflow must turn red when a test fails
         wf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "tests.yml")
         wf = open(wf_path).read() if os.path.exists(wf_path) else ""

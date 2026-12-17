@@ -41,6 +41,11 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | HIST | Peak season adds Cyber Monday-week trips to the protective estimate (TX 5, NJ 3) |
 | RATE-101 | 2027 rate warning follows the ship date |
 | CI-101 | Workflow uses bash with pipefail and always keeps the results (also proven by a deliberate failing run on a temporary branch, Dec 17, 2026) |
+| DELAY-201..206 | Delay-only cold: 9°F Review everywhere (no Hold tile, no 'hold heat packs fit'), 10°F packs counted, 49°F one pack, 50°F none |
+| UI-201/202 | Badge shows the decision's low, and both lows when a late night is colder |
+| FIN-201..203 | Pack cost pending on delay-only cold; profit pending after a failed refresh, back after recovery |
+| EXP-201/202 | Unknown delay night -> Review; cold afternoon after pack life -> not green |
+| PEAK-201 | Peak-season estimate explains itself on the card |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.
