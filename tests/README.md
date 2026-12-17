@@ -26,8 +26,10 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | PKG-106..109 / FIN-105..108 | Packaging labels match the service tags; cost and profit wait for a final pack count |
 | DATA | History reconciles (89 Ground + 9 other = 98); estimate outside her history is flagged |
 | BUF-005/006 | 12- and 24-hour buffers on a 3-day Ground trip (89 h, 101 h) |
-| MOB | 320 and 390 px phones: no sideways scroll, tile text fully visible |
-| TIME-002 | Frozen calendar (Mon Mar 8, 2027) so results never depend on the run date |
+| MOB | 320, 360, 390, 430 px phones: no sideways scroll, tile/tag/packaging text fully visible |
+| TIME / BUF-005/006 | Frozen calendar: Mon Mar 8, 2027 (89 h at 12-h buffer, 101 h at 24), weekend crossing, 9 PM Eastern edge, Thanksgiving 2027, daylight saving Mar 14, 2027 |
+| FIN-109..113 | Money checked card by card: provisional when daytime highs are missing, pending for a box too small, Ground vs Air independent, mixed risk |
+| PKG-110/111 | Packaging rows say the status once, with the review reason |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.

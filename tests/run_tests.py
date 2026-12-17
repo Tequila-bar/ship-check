@@ -279,13 +279,13 @@ async def main(path):
         async def res_attr(k):
             return await pg.evaluate(f"(document.getElementById('res').dataset['{k}'])||''")
         await a.check_ship(zip="08108", low=55, high=65, ohigh=96); pk = await a.txt("#pkg"); gt = await res_attr("groundTag")
-        check("PKG-106", "Service Review for heat -> packaging never says suggested", "(suggested)" not in pk and "(review)" in pk and gt == "REVIEW", pk + " | tag=" + gt)
+        check("PKG-106", "Service Review for heat -> packaging never says suggested", "SUGGESTED" not in pk and "REVIEW" in pk and gt == "REVIEW", pk + " | tag=" + gt)
         await a.check_ship(zip="08108", low=55, high=65, onws="fail"); pk = await a.txt("#pkg")
-        check("PKG-107", "Clementon missing -> packaging pending, no suggestion", "(suggested)" not in pk and "pending" in pk.lower(), pk)
+        check("PKG-107", "Clementon missing -> packaging pending, no suggestion", "SUGGESTED" not in pk and "pending" in pk.lower(), pk)
         await a.check_ship(zip="60614", low=5, high=20); pk = await a.txt("#pkg"); gt = await res_attr("groundTag")
-        check("PKG-108", "Service on hold -> packaging says (hold), never suggested", "(suggested)" not in pk and "(hold)" in pk and gt == "HOLD", pk + " | tag=" + gt)
+        check("PKG-108", "Service on hold -> packaging says (hold), never suggested", "SUGGESTED" not in pk and "HOLD" in pk and gt == "HOLD", pk + " | tag=" + gt)
         await a.check_ship(zip="60614", low=55, high=70, alertList=ALERT); pk = await a.txt("#pkg")
-        check("PKG-109", "Active weather alert -> packaging shows the service review", "(suggested)" not in pk and "(review)" in pk, pk)
+        check("PKG-109", "Active weather alert -> packaging shows the service review", "SUGGESTED" not in pk and "REVIEW" in pk and "alert" in pk, pk)
         await a.check_ship(zip="60614", low=60, high=75, onws="fail"); v = await a.view()
         check("FIN-105", "Clementon missing, warm buyer -> heat pack cost pending", "pending" in v["cdet"].lower() and "none needed" not in v["cdet"].lower(), v["cdet"][:300])
         await a.check_ship(zip="60614", low=38, high=50, onws="fail"); v = await a.view()
@@ -307,15 +307,31 @@ async def main(path):
         await a.reset(); await pg.select_option("#st", "GA"); await pg.click("button.go"); await pg.wait_for_timeout(700)
         gcard = await pg.eval_on_selector_all("#methods article:first-child", "e=>e.map(x=>x.innerText).join(' ')")
         check("DATA-002", "Estimate outside her history -> flagged on the card", "outside her history" in gcard.lower(), gcard[:300])
-        await a.reset(); await pg.fill("#buf", "12"); await pg.dispatch_event("#buf", "change"); await pg.fill("#zip", "60614"); await pg.select_option("#day", index=0); await pg.click("button.go"); await pg.wait_for_timeout(700)
-        g12 = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent).join(' | ')")
-        await pg.fill("#buf", "24"); await pg.dispatch_event("#buf", "change"); await pg.wait_for_timeout(200)
-        g24 = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent).join(' | ')")
-        mon = days[0].startswith("Mon")
-        check("BUF-005", "12-hour buffer, 3-day Ground from Monday -> about 89 h", (not mon) or "about 89 h" in g12, g12[:200])
-        check("BUF-006", "24-hour buffer, same trip -> about 101 h", (not mon) or "about 101 h" in g24, g24[:200])
-        # phones: 320 px, hold + review tiles
-        for w in (320, 390):
+        import datetime as _dt
+        UTC = _dt.timezone.utc
+        async def frozen(when, width=1100, setup=None, zip_="60614", buf="12", day=0):
+            ctx = await b.new_context(viewport={"width": width, "height": 1000}); pf = await ctx.new_page()
+            await pf.clock.set_fixed_time(when); await pf.add_init_script(MOCK); await pf.goto(url); await pf.wait_for_timeout(300)
+            if setup: await pf.evaluate("m=>Object.assign(window.__m,m)", setup)
+            await pf.fill("#buf", buf); await pf.dispatch_event("#buf", "change")
+            await pf.fill("#zip", zip_); await pf.select_option("#day", index=day); await pf.click("button.go"); await pf.wait_for_timeout(900)
+            dd = " | ".join(await pf.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent)"))
+            opts = await pf.eval_on_selector_all("#day option", "o=>o.map(x=>x.textContent)")
+            await ctx.close(); return dd, opts
+        MON = _dt.datetime(2027, 3, 8, 15, 0, tzinfo=UTC)  # Mon Mar 8, 2027, 10 AM Eastern
+        g12, _ = await frozen(MON, buf="12"); g24, _ = await frozen(MON, buf="24")
+        check("BUF-005", "(= reviewer TIME-003) Frozen Monday, 12-hour buffer, 3-day Ground -> about 89 h", "about 89 h" in g12, g12[:220])
+        check("BUF-006", "(= reviewer TIME-004) Frozen Monday, 24-hour buffer -> about 101 h", "about 101 h" in g24, g24[:220])
+        gw, _ = await frozen(_dt.datetime(2027, 3, 3, 15, 0, tzinfo=UTC))
+        check("TIME-003", "Wednesday ship crosses a weekend: Mon arrival, 5 calendar days, about 137 h", "Mar 8" in gw and "about 137 h" in gw, gw[:220])
+        _, o9 = await frozen(_dt.datetime(2027, 3, 9, 2, 0, tzinfo=UTC))
+        check("TIME-004", "9 PM Monday in Clementon (already Tuesday in UTC) still offers Monday", o9[0].startswith("Mon") and "Mar 8" in o9[0], str(o9[:2]))
+        gt, _ = await frozen(_dt.datetime(2027, 11, 22, 15, 0, tzinfo=UTC))
+        check("TIME-005", "Thanksgiving in the trip: Mon Nov 22 -> IL Ground skips Thu, arrives Fri Nov 26", "Nov 26" in gt, gt[:220])
+        gd, _ = await frozen(_dt.datetime(2027, 3, 10, 15, 0, tzinfo=UTC))
+        check("TIME-006", "Daylight saving (Mar 14) mid-trip: Wed -> Mon Mar 15, 5 calendar days, about 137 h", "Mar 15" in gd and "about 137 h" in gd, gd[:220])
+        # phones: every width checked, hold + review tiles
+        for w, ids in ((320, ("MOB-001", "MOB-002")), (390, ("MOB-003", "MOB-004")), (360, ("MOB-005", None)), (430, ("MOB-006", None))):
             ctxm = await b.new_context(viewport={"width": w, "height": 800}); pm = await ctxm.new_page(); await pm.add_init_script(MOCK); await pm.goto(url); await pm.wait_for_timeout(300)
             over = []; clip = []
             for setup in ({"low": 5, "high": 20}, {"low": 35, "high": 96}):
@@ -323,9 +339,11 @@ async def main(path):
                 over.append(await pm.evaluate("document.documentElement.scrollWidth - window.innerWidth"))
                 clip += await pm.eval_on_selector_all(".packs b, .tag, .prow", "e=>e.filter(x=>x.scrollWidth>x.clientWidth+1).map(x=>x.textContent)")
             await ctxm.close()
-            if w == 320:
-                check("MOB-001", "320 px phone: no sideways scrolling", max(over) <= 0, str(over))
-                check("MOB-002", "Hold/Review tiles, tags and packaging text fully visible", not clip, str(clip[:5]))
+            if ids[1]:
+                check(ids[0], f"{w} px phone: no sideways scrolling", max(over) <= 0, str(over))
+                check(ids[1], f"{w} px: tile, tag and packaging text fully visible", not clip, str(clip[:5]))
+            else:
+                check(ids[0], f"{w} px phone: no sideways scrolling, nothing clipped", max(over) <= 0 and not clip, str(over) + str(clip[:5]))
         # fixed calendar: Mon Mar 8, 2027, 10 AM Eastern
         import datetime as _dt
         ctxt = await b.new_context(); pt = await ctxt.new_page(); await pt.clock.set_fixed_time(_dt.datetime(2027, 3, 8, 15, 0, tzinfo=_dt.timezone.utc))
@@ -335,6 +353,26 @@ async def main(path):
         arr = (await pt.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent)"))[1]
         await ctxt.close()
         check("TIME-002", "Fixed calendar (Mon Mar 8, 2027): ship Mon, IL Ground arrives Thu Mar 11", d0.startswith("Mon") and "Mar 8" in d0 and "Mar 11" in arr, f"{d0} -> {arr}")
+
+        # ---------- v2.3.3: reviewer round 7 (money checked per card)
+        async def cards():
+            return await pg.eval_on_selector_all("#cdet article", "e=>e.map(x=>x.innerText)")
+        def profit_pending(c): return "profit after platform fees" in c.lower() and "pending" in c.lower().split("profit after platform fees")[1][:30]
+        def profit_number(c): return __import__("re").search(r"profit after platform fees\s*\$\d", c.lower()) is not None
+        await a.check_ship(zip="60614", low=38, high=50, days=0); cs = await cards()
+        check("FIN-109", "All nights known, daytime highs missing -> cost provisional, profit pending", len(cs) == 2 and all(profit_pending(c) and "provisional" in c.lower() for c in cs), str([c[-160:] for c in cs]))
+        await a.check_ship(zip="60614", low=15, high=30); await pg.click("#cbtn button[data-b='L']"); await pg.wait_for_timeout(200); cs = await cards()
+        check("FIN-110", "Box too small for the packs -> profit pending, says pick another box", profit_pending(cs[0]) and "box" in cs[0].lower().split("profit after platform fees")[1], cs[0][-220:])
+        await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); cs = await cards()
+        check("FIN-111", "Switch to a box that works -> profit calculated", profit_number(cs[0]), cs[0][-200:])
+        await a.check_ship(zip="60614", low=38, high=50, skipN=[2], skipD=[3]); cs = await cards(); t = await a.tags()
+        check("FIN-112", "Ground incomplete, Air complete -> Ground profit pending, Air calculated", profit_pending(cs[0]) and profit_number(cs[1]), str([c[-140:] for c in cs]))
+        await a.check_ship(zip="60614", low=35, high=96); cs = await cards()
+        check("FIN-113", "Mixed risk -> both cards provisional, profit pending", all("provisional" in c.lower() and profit_pending(c) for c in cs), str([c[-160:] for c in cs]))
+        await a.check_ship(zip="08108", low=55, high=65, ohigh=96); pk = await a.txt("#pkg"); gl = pk.split("2nd Day Air")[0]
+        check("PKG-110", "Ground REVIEW for heat -> row gives the reason, no plain 'OK'", "REVIEW" in gl and "OK" not in gl and "96" in gl, gl)
+        await a.check_ship(zip="60614", low=5, high=20); pk = await a.txt("#pkg"); gl = pk.split("2nd Day Air")[0]
+        check("PKG-111", "Hold row says hold once (no 'hold: hold')", gl.lower().count("hold") == 1 and "too cold" in gl.lower(), gl)
 
         # ---------- v2.3: transit table from her 98 deliveries
         got = {}
