@@ -20,6 +20,9 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | PACK | 96/72-hour setting changes pack-life math, per-type pack cost, $6 charge + profit after fees, settings remembered |
 | BOX | Packaging line for the selected box: too small (review), switch clears it, custom box, too cold (hold) |
 | TRANSIT | Ground days from her 98 real deliveries (AZ, CA, MA, VA, MO, NJ spot-checks) |
+| ORG-101..104 | Clementon missing, buyer forecast down with typed low, blank temperatures |
+| PKG | Packaging per service, refreshed for every order even when cost can't be priced (Alaska, over 70 lb) |
+| FIN | Heat pack profit after platform fees: 96 h, 72 h, separate costs, zero fee |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.

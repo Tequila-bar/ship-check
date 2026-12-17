@@ -14,11 +14,11 @@ import asyncio, sys, os
 from playwright.async_api import async_playwright
 
 MOCK = r"""
-(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,skipN:[],skipD:[],delay:{},alertList:[],onws:'ok',olow:55,ohigh:65};
+(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,skipN:[],skipD:[],delay:{},alertList:[],onws:'ok',olow:55,ohigh:65,onull:''};
 const mk=(org)=>{const m0=window.__m,m=org?{...m0,low:m0.olow,high:m0.ohigh,lows:null,skipN:[],skipD:[],days:null}:m0,per=[];const o0=document.querySelector('#day')&&document.querySelector('#day').options[0];const base=o0?new Date(o0.value+'T12:00:00'):new Date();base.setHours(12,0,0,0);
  for(let i=0;i<m.nights;i++){const d=new Date(base);d.setDate(d.getDate()+i);const s=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
-  if((m.days==null||i<m.days)&&!m.skipD.includes(i))per.push({startTime:s+"T06:00:00-05:00",isDaytime:true,temperature:m.high,name:"Day",shortForecast:"Sunny"});
-  if(!m.skipN.includes(i))per.push({startTime:s+"T18:00:00-05:00",isDaytime:false,temperature:m.lows&&m.lows[i]!=null?m.lows[i]:m.low,name:"Night",shortForecast:"Clear"});}return per};
+  if((m.days==null||i<m.days)&&!m.skipD.includes(i))per.push({startTime:s+"T06:00:00-05:00",isDaytime:true,temperature:org&&m0.onull==='high'?null:m.high,name:"Day",shortForecast:"Sunny"});
+  if(!m.skipN.includes(i))per.push({startTime:s+"T18:00:00-05:00",isDaytime:false,temperature:org&&m0.onull==='low'?null:(m.lows&&m.lows[i]!=null?m.lows[i]:m.low),name:"Night",shortForecast:"Clear"});}return per};
 const zips={"606":["IL","Chicago","41.92","-87.65"],"941":["CA","San Francisco","37.77","-122.41"],"750":["TX","Dallas","32.78","-96.8"],"432":["OH","Columbus","39.96","-83.0"],"081":["NJ","Camden","39.93","-75.11"],"200":["DC","Washington","38.9","-77.03"]};
 window.__calls=[];
 window.fetch=async(u,opt)=>{u=String(u);window.__calls.push(u);const sig=opt&&opt.signal;const m=window.__m;
@@ -51,7 +51,7 @@ class App:
     async def setm(s, **m):
         await s.pg.evaluate("m=>Object.assign(window.__m,m)", m)
     async def reset(s):
-        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, skipN=[], skipD=[], delay={}, alertList=[], onws="ok", olow=55, ohigh=65)
+        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, skipN=[], skipD=[], delay={}, alertList=[], onws="ok", olow=55, ohigh=65, onull="")
         await s.pg.evaluate("(()=>{const c=document.getElementById('cw');c.value='u5';c.dispatchEvent(new Event('change'))})()")
         await s.pg.fill("#buf", "24"); await s.pg.dispatch_event("#buf", "change")
         await s.pg.click("#clr")
@@ -196,9 +196,9 @@ async def main(path):
 
         # ---------- v2.3: Clementon pickup weather
         await a.check_ship(zip="60614", low=55, high=70, olow=28); t = await a.tags(); v = await a.view()
-        check("ORG-001", "Cold first night in Clementon -> heat packs, named in message", "Clementon" in v["verdict"] and "Suggested" not in t["GROUND"] and "28" in v["methods"], v["verdict"][:200])
+        check("ORG-001", "(= reviewer ORG-105) Cold first night in Clementon -> heat packs, named in message", "Clementon" in v["verdict"] and "Suggested" not in t["GROUND"] and "28" in v["methods"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70, ohigh=95); t = await a.tags(); v = await a.view()
-        check("ORG-002", "Hot pickup afternoon in Clementon -> heat flagged", "Clementon" in v["verdict"] and "95" in v["verdict"] and "Suggested" not in t["GROUND"] + t["AIR"], v["verdict"][:200])
+        check("ORG-002", "(= reviewer ORG-106) Hot pickup afternoon in Clementon -> heat flagged", "Clementon" in v["verdict"] and "95" in v["verdict"] and "Suggested" not in t["GROUND"] + t["AIR"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70, onws="fail"); t = await a.tags(); v = await a.view()
         check("ORG-003", "Clementon forecast unavailable -> no green, says so", "Clementon" in v["verdict"] and "Suggested" not in t["GROUND"] + t["AIR"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70); t = await a.tags(); v = await a.view()
@@ -233,13 +233,55 @@ async def main(path):
         await a.check_ship(zip="60614", low=5, high=20); t = await a.tags(); pk = await a.txt("#pkg")
         check("BOX-104", "Too cold for any box -> no green, packaging says hold", "Suggested" not in t["GROUND"] + t["AIR"] and "hold" in pk.lower(), pk + str(t))
 
+        # ---------- v2.3.1: reviewer round 5
+        await a.check_ship(zip="60614", low=60, high=75, onws="fail"); v = await a.view(); pk = await a.txt("#pkg")
+        check("ORG-101", "Clementon missing, destination warm -> no definitive packing OK", "Insulation alone is fine" not in v["verdict"] and "Clementon" in v["verdict"] and "OK" not in pk, v["verdict"][:200] + " | " + pk)
+        await a.check_ship(zip="60614", nws="fail", man=60, olow=5, ohigh=70); v = await a.view(); t = await a.tags()
+        check("ORG-102", "Buyer forecast down, typed 60F, Clementon 5F -> hold", "Hold" in t["GROUND"] and "hold" in v["verdict"].lower() and "No heat pack" not in v["verdict"], v["verdict"][:200] + str(t))
+        await a.check_ship(zip="60614", low=55, high=70, onull="low"); v = await a.view(); t = await a.tags()
+        check("ORG-103", "Clementon low blank -> incomplete, never 0F", "incomplete" in v["flag"].lower() and not __import__("re").search(r"(?<![\d.])0\u00b0F", v["methods"] + v["verdict"]) and "Suggested" not in t["GROUND"], v["flag"] + " | " + str(t))
+        await a.check_ship(zip="60614", low=55, high=70, onull="high"); v = await a.view(); t = await a.tags()
+        check("ORG-104", "Clementon high blank -> incomplete", "incomplete" in v["flag"].lower() and "Suggested" not in t["GROUND"], v["flag"] + " | " + str(t))
+        await a.check_ship(zip="08108", low=55, high=65); pk1 = await a.txt("#pkg")
+        await a.reset(); await a.setm(low=5, high=20); await pg.select_option("#st", "AK"); await pg.click("button.go"); await pg.wait_for_timeout(800); pk = await a.txt("#pkg")
+        check("PKG-101", "Warm NJ then freezing Alaska -> packaging updates to hold", "OK" in pk1 and "hold" in pk.lower() and "OK" not in pk, pk1 + " -> " + pk)
+        await a.check_ship(zip="60614", low=55, high=65); await pg.select_option("#cw", "o5"); await pg.fill("#cwx", "75"); await pg.dispatch_event("#cwx", "input")
+        await a.setm(low=5, high=20); await pg.click("button.go"); await pg.wait_for_timeout(800); pk = await a.txt("#pkg")
+        check("PKG-102", "Invalid weight doesn't freeze the packaging line", "hold" in pk.lower() and "OK" not in pk, pk)
+        await pg.evaluate("(()=>{const c=document.getElementById('cw');c.value='u5';c.dispatchEvent(new Event('change'))})()")
+        await a.check_ship(zip="60614", lows=[55, 55, 5, 5, 5, 5, 5], low=5, high=60); pk = await a.txt("#pkg"); t = await a.tags()
+        gl = pk.split("2nd Day Air")[0] if "2nd Day Air" in pk else pk; al = pk.split("2nd Day Air")[1] if "2nd Day Air" in pk else ""
+        check("PKG-103", "Ground hold, Air fine -> packaging shown for each service", "hold" in gl.lower() and "OK" in al and "Hold" in t["GROUND"], pk + str(t))
+        await a.check_ship(zip="60614", lows=[38, 38, 20, 20, 20, 20, 20], low=20, high=45); await pg.click("#cbtn button[data-b='M']"); await pg.wait_for_timeout(200); pk = await a.txt("#pkg")
+        gl = pk.split("2nd Day Air")[0]; al = pk.split("2nd Day Air")[1] if "2nd Day Air" in pk else ""
+        check("PKG-104", "Air's own pack count shown (M box: Ground 2, Air 1)", "2 heat packs" in gl and "1 heat pack" in al, pk)
+        await a.reset(); await a.setm(low=55, high=65); await pg.select_option("#st", "AK"); await pg.click("button.go"); await pg.wait_for_timeout(800); pk = await a.txt("#pkg")
+        check("PKG-105", "No UPS zone (Alaska) -> packaging still evaluated", "OK" in pk and "no heat packs" in pk.lower(), pk)
+        if await pg.query_selector("#ptype"):
+            await a.check_ship(zip="60614", low=26, high=45); await pg.click("#cbtn button[data-b='L']"); await pg.wait_for_timeout(200); v = await a.view()
+            check("FIN-101", "Two 96-hour packs -> $3.82 after platform fees, 32% margin", "$3.82" in v["cdet"] and "after platform fees" in v["cdet"].lower() and "32%" in v["cdet"], v["cdet"][-500:])
+            await pg.select_option("#ptype", "72"); await pg.wait_for_timeout(300); c72 = (await a.view())["cdet"]
+            check("FIN-102", "Two 72-hour packs -> $4.42", "$4.42" in c72, c72[-400:])
+            await pg.fill("#pcost", "2.8"); await pg.dispatch_event("#pcost", "change"); await pg.select_option("#ptype", "96"); await pg.wait_for_timeout(150)
+            c96 = await pg.input_value("#pcost"); await pg.select_option("#ptype", "72"); await pg.wait_for_timeout(150); c72b = await pg.input_value("#pcost")
+            check("FIN-103", "Each pack type keeps its own cost", c96 == "3.50" and c72b == "2.80", f"96={c96} 72={c72b}")
+            await pg.fill("#pcost", "3.2"); await pg.dispatch_event("#pcost", "change"); await pg.select_option("#ptype", "96"); await pg.wait_for_timeout(150)
+            await pg.fill("#pfee", "0"); await pg.dispatch_event("#pfee", "change"); await pg.wait_for_timeout(200); v = await a.view()
+            check("FIN-104", "Zero platform fee -> full $12.00 kept, $5.00 profit", "$12.00" in v["cdet"] and "$5.00" in v["cdet"], v["cdet"][-400:])
+            await pg.fill("#pfee", "9.8"); await pg.dispatch_event("#pfee", "change")
+        got = {}
+        for stc in ["VA", "IA"]:
+            await a.reset(); await pg.select_option("#st", stc); await pg.click("button.go"); await pg.wait_for_timeout(700)
+            got[stc] = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent).join(' | ')")
+        check("TRANSIT-002", "VA and IA back to 2 days, card shows her history (VA 1-4 days, 4 trips)", got["VA"].split(" | ")[2].startswith("2") and got["IA"].split(" | ")[2].startswith("2") and "4 trips" in got["VA"], str(got)[:300])
+
         # ---------- v2.3: transit table from her 98 deliveries
         got = {}
         for stc in ["AZ", "CA", "MA", "VA", "MO", "NJ"]:
             await a.reset(); await pg.select_option("#st", stc); await pg.click("button.go"); await pg.wait_for_timeout(700)
             dd = await pg.eval_on_selector_all("#methods article:first-child dd", "e=>e.map(x=>x.textContent)")
             got[stc] = dd[2] if len(dd) > 2 else "?"
-        exp = {"AZ": "3", "CA": "5", "MA": "2", "VA": "4", "MO": "2", "NJ": "1"}
+        exp = {"AZ": "3", "CA": "5", "MA": "2", "VA": "2", "MO": "2", "NJ": "1"}
         check("TRANSIT-001", "Ground days updated from her deliveries", all(got[k].startswith(v) for k, v in exp.items()), str(got))
 
         # ---------- v2.2.3: buffer default 12 h, one-time switch from a saved 24
