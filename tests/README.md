@@ -1,6 +1,6 @@
 # Ship Check regression tests
 
-Run before every release. All lookups (ZIP, NWS forecast, alerts) are simulated, so no internet is needed and nothing real is contacted.
+Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
 
 ```
 pip install playwright && playwright install chromium
@@ -16,6 +16,10 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | SHIP | Ground faster than Air, mixed risk near home, both past pack life, Air within pack life, weekend in hub; 101-106: green Suggested only when earned (missing forecast, mixed risk, partial Air data, equal arrival) |
 | COST | Over-70 lb weight, unknown pack need shows pending |
 | BUF | Buffer recalculates without new lookups, no old ZIP prompt, exactly 96 hours counts, 12-hour default with one-time switch from 24 |
+| ORG | Clementon pickup weather: cold first night, hot pickup afternoon, forecast unavailable, mild (no change) |
+| PACK | 96/72-hour setting changes pack-life math, per-type pack cost, $6 charge + profit after fees, settings remembered |
+| BOX | Packaging line for the selected box: too small (review), switch clears it, custom box, too cold (hold) |
+| TRANSIT | Ground days from her 98 real deliveries (AZ, CA, MA, VA, MO, NJ spot-checks) |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.
