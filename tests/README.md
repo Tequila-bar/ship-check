@@ -1,6 +1,6 @@
 # Ship Check regression tests
 
-Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
+Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. Test helpers clear the app's forecast cache whenever they change the simulated weather. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
 
 ```
 pip install playwright && playwright install chromium
@@ -30,6 +30,11 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | TIME / BUF-005/006 | Frozen calendar: Mon Mar 8, 2027 (89 h at 12-h buffer, 101 h at 24), weekend crossing, 9 PM Eastern edge, Thanksgiving 2027, daylight saving Mar 14, 2027 |
 | FIN-109..113 | Money checked card by card: provisional when daytime highs are missing, pending for a box too small, Ground vs Air independent, mixed risk |
 | PKG-110/111 | Packaging rows say the status once, with the review reason |
+| TL | Night-by-night timeline: cold night inside pack life (green allowed), cold or unknown night after it (not green) |
+| TR | Typical vs protective Ground days, history and confidence (TX, NV, GA, AZ) |
+| HOL | Holiday Update refreshes trips without a reload; saved list shapes the ship-day menu at startup |
+| CACHE | Reuses a recent forecast, shows its time, Refresh forces a new one, failed refresh keeps the last good copy (no green) |
+| RATE | UPS rate date shown; out-of-date warning once 2027 rates start |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.
