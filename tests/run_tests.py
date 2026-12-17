@@ -530,6 +530,23 @@ async def main(path):
         check("EXP-202", "Cold night just before pack life, cold afternoon after it -> not green, afternoon shown", r["data"].get("groundTag") != "SUGGESTED" and "afternoon" in r["g"] and "high 45\u00b0F forecast" in r["g"], str(r["data"]) + " | " + r["g"][-300:])
         r = await frozen2(_dt.datetime(2026, 12, 17, 18, 0, tzinfo=UTC), zip_="08108", setup={"low": 55, "high": 60})
         check("PEAK-201", "New Jersey peak estimate explains itself (Cyber Monday week, planned through day 3)", "Cyber Monday week" in r["g"] and "through day 3" in r["g"], r["g"][:400])
+        # ---------- v2.4.3: each service's cost card gives the real reason
+        await delay_case(9); cs = await cards()
+        check("FIN-204", "Delay-only 9\u00b0F: Ground cost card says pending, no '0 x' quantity", "pending" in cs[0].lower() and "0 x" not in cs[0], cs[0][-300:])
+        check("FIN-205", "Delay-only 9\u00b0F: Ground cost card gives the delay reason, not 'hot and cold'", "if UPS runs late" in cs[0] and "hot and cold" not in cs[0].lower(), cs[0][-300:])
+        check("FIN-206", "Delay-only 9\u00b0F: heat pack profit shown as pending", profit_pending(cs[0]), cs[0][-200:])
+        check("FIN-211", "Ground Review, Air Hold -> each card has its own explanation", "hold" in cs[1].lower() and "hold" not in cs[0].lower() and "if UPS runs late" not in cs[1], cs[0][-120:] + " || " + cs[1][-120:])
+        await a.check_ship(zip="60614", low=35, high=55)
+        await pg.evaluate("window.__m.nws='fail'"); await pg.click("#wxref"); await pg.wait_for_timeout(800); cs = await cards()
+        check("FIN-207", "Failed refresh: cost card says refresh failed, not 'hot and cold'", "refresh failed" in cs[0].lower() and "hot and cold" not in cs[0].lower(), cs[0][-300:])
+        await a.check_ship(zip="60614", low=60, high=70)
+        await pg.evaluate("window.__m.nws='fail'"); await pg.click("#wxref"); await pg.wait_for_timeout(800); cs = await cards()
+        check("FIN-209", "Failed refresh with zero packs expected -> profit pending", profit_pending(cs[0]), cs[0][-250:])
+        await a.setm(nws="ok")
+        await a.check_ship(zip="60614", low=35, high=96); cs = await cards()
+        check("FIN-208", "Real mixed temperatures: cost card says hot and cold", "hot and cold" in cs[0].lower(), cs[0][-250:])
+        await a.check_ship(zip="60614", low=60, high=70); cs = await cards()
+        check("FIN-210", "Normal shipment, no packs -> 'none needed', no profit line", "none needed" in cs[0].lower() and "profit after platform fees" not in cs[0].lower(), cs[0][-250:])
         # CI: the GitHub workflow must turn red when a test fails
         wf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "tests.yml")
         wf = open(wf_path).read() if os.path.exists(wf_path) else ""

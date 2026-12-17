@@ -46,6 +46,7 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | FIN-201..203 | Pack cost pending on delay-only cold; profit pending after a failed refresh, back after recovery |
 | EXP-201/202 | Unknown delay night -> Review; cold afternoon after pack life -> not green |
 | PEAK-201 | Peak-season estimate explains itself on the card |
+| FIN-204..211 | Each service's cost card: delay-only pending (no '0 x'), right reason (delay / refresh failed / hot and cold), profit pending when the count isn't final, no profit line when no packs |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.
