@@ -1,0 +1,4 @@
+{"name":"Jumpy Star Ship Check","short_name":"Ship Check","start_url":"./","scope":"./","display":"standalone","background_color":"#fdf6e7","theme_color":"#f2b07a",
+ "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+          {"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+          {"src":"icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]}
