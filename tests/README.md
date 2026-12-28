@@ -49,6 +49,7 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | FIN-204..211 | Each service's cost card: delay-only pending (no '0 x'), right reason (delay / refresh failed / hot and cold), profit pending when the count isn't final, no profit line when no packs |
 | NBN-001..006 | Night by night on every trip: three parts (pack works / after it runs out or 'Pack outlasts the trip' / not forecast yet), chart on both cards with a key of only what's drawn, delay-only wording, 320px fit |
 | TLDR-001..006 | TL;DR box: three ship days with lights, verdict, Ground vs 2nd Day Air cards, tap a day to switch, Hold case, pack line matches packaging, 320px fit |
+| WX-103/104, TLDR-007..010, UI-004, UPD-001 | v2.5.1: an alert counts only for ship days whose trip it overlaps; preferred ship day and method with ★ Best; 'JSB Ground History Data' label; update bar when a newer version is published (quiet when opened as a file) |
 | VC-001..004 | Visual Crossing: days past the NWS week marked 'outlook' and credited (Review), down = same as before, NWS down = Review with credit, a gap inside the NWS week filled and counted |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 

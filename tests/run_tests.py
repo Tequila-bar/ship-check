@@ -175,7 +175,8 @@ async def main(path):
         check("BUF-003", "Exactly 96 hours counts as at or past pack life", hrs is True, str(hrs))
 
         # ---------- v2.2.2: green Suggested must be earned (reviewer round 3)
-        ALERT = [{"properties": {"event": "Winter Storm Warning", "ends": "2026-12-20T18:00:00-06:00", "severity": "Severe", "headline": "Winter Storm Warning"}}]
+        import datetime as _dt0; FUT = "2099-01-01T18:00:00-06:00"
+        ALERT = [{"properties": {"event": "Winter Storm Warning", "ends": FUT, "severity": "Severe", "headline": "Winter Storm Warning"}}]
         await a.check_ship(zip="75201", low=38, high=50, skipN=[0, 1], skipD=[0, 1, 2]); t = await a.tags(); v = await a.view()
         check("SHIP-101", "Air shorter, zero Air forecast -> no green", "Suggested" not in t["AIR"] and "Review" in t["AIR"] and "no forecast for the Air trip" in v["verdict"], str(t) + " | " + v["verdict"])
         await a.check_ship(zip="08108", days=0, low=55, high=60); t = await a.tags()
@@ -317,7 +318,7 @@ async def main(path):
             check("DATA-001", "History reconciles: Ground trips + other services = measured", False, "no HIST_META in app")
         await a.reset(); await pg.select_option("#st", "GA"); await pg.click("button.go"); await pg.wait_for_timeout(700)
         gcard = await pg.eval_on_selector_all("#methods article:first-child", "e=>e.map(x=>x.innerText).join(' ')")
-        check("DATA-002", "Estimate outside her history -> flagged on the card", "outside her history" in gcard.lower(), gcard[:300])
+        check("DATA-002", "Estimate outside JSB Ground History Data -> flagged on the card", "outside jsb ground history data" in gcard.lower(), gcard[:300])
         import datetime as _dt
         UTC = _dt.timezone.utc
         async def frozen(when, width=1100, setup=None, zip_="60614", buf="12", day=0):
@@ -458,7 +459,7 @@ async def main(path):
         await pg.evaluate("window.__m.alerts='fail'"); await age("al:", 6 * 60); await again()
         gt1 = await res_attr("groundTag"); al = await a.txt("#alist")
         check("CACHE-101", "No-alert check expires and the alert refresh fails -> Review, labeled, no 'no alerts right now'", gt0 == "SUGGESTED" and gt1 != "SUGGESTED" and "couldn't refresh weather alerts" in al.lower() and "No winter" not in al, f"{gt0} -> {gt1} | {al[:200]}")
-        ws = [{"properties": {"event": "Winter Storm Warning", "headline": "Winter Storm Warning", "severity": "Severe", "ends": "2027-04-14T06:00:00-05:00"}}]
+        ws = [{"properties": {"event": "Winter Storm Warning", "headline": "Winter Storm Warning", "severity": "Severe", "ends": FUT}}]
         await a.check_ship(zip="60614", low=60, high=70, alertList=ws)
         await pg.evaluate("window.__m.alerts='fail'"); await age("al:", 6 * 60); await again(); al = await a.txt("#alist")
         check("CACHE-102", "Active alert, then refresh fails -> alert still shown, marked as from the last good check", "Winter Storm Warning" in al and "last good check" in al.lower(), al[:250])
@@ -588,6 +589,29 @@ async def main(path):
         ov7 = await p7.evaluate("[document.documentElement.scrollWidth>innerWidth,[...document.querySelectorAll('#tldr *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).length,!document.getElementById('tldr')||document.getElementById('tldr').hidden]")
         await ctx7.close()
         check("TLDR-006", "320px phone: TL;DR fits (no sideways scroll, nothing past the edge)", ov7 == [False, 0, False], str(ov7))
+        # ---------- v2.5.1: day-specific alerts, preferred ship day, JSB Ground History Data label, update bar
+        dvals = await pg.eval_on_selector_all("#day option", "e=>e.map(x=>x.value)")
+        early = [{"properties": {"event": "Winter Weather Advisory", "headline": "Winter Weather Advisory", "severity": "Moderate", "onset": dvals[0] + "T00:00:00-05:00", "ends": dvals[0] + "T06:00:00-05:00"}}]
+        await a.check_ship(zip="60614", low=55, high=70, alertList=early); gt = await res_attr("groundTag"); al = await a.txt("#alist"); v = await a.view()
+        check("WX-103", "Alert that ends before pickup -> not counted (green), listed as outside this trip", gt == "SUGGESTED" and "outside this trip" in al and "don't count" in v["verdict"], gt + " | " + al[:200] + " | " + v["verdict"][:200])
+        mid = [{"properties": {"event": "Winter Storm Warning", "headline": "Winter Storm Warning", "severity": "Severe", "onset": dvals[0] + "T00:00:00-05:00", "ends": dvals[1] + "T06:00:00-05:00"}}]
+        await a.check_ship(zip="60614", low=55, high=70, alertList=mid); t4 = await tl(); gt = await res_attr("groundTag")
+        lt = dict(x.split(":") for x in t4["lights"].split(","))
+        check("WX-104", "Alert ends early on day 2 -> day 1 yellow on both, day 2's 2nd Day Air green (per-day lights)", gt != "SUGGESTED" and lt.get(dvals[0], "") == "warn/warn" and lt.get(dvals[1], "").endswith("/go"), str(lt))
+        best = await pg.evaluate("(document.getElementById('tldr').dataset.best||'')"); bt = await pg.evaluate("(document.querySelector('#tldr .tl-best')||{}).innerText||''")
+        check("TLDR-007", "Picked day needs review, next day passes -> preferred = next day + method, with a jump button and a star", best.startswith(dvals[1] + ":") and "Preferred:" in bt and ("UPS Ground" in bt or "2nd Day Air" in bt) and await pg.locator("#tldr .tl-day.best .tl-star").count() == 1 and await pg.locator("#tldr .tl-bgo").count() == 1, best + " | " + bt)
+        try: await pg.click("#tldr .tl-bgo", timeout=2000)
+        except Exception: pass
+        await pg.wait_for_timeout(500); t5 = await tl(); bt = await pg.evaluate("(document.querySelector('#tldr .tl-best')||{}).innerText||''")
+        check("TLDR-008", "Tap 'Show' -> switches to the preferred day, which now says 'the day you picked'", t5["day"] == dvals[1] and "the day you picked" in bt and await pg.locator("#tldr .tl-bgo").count() == 0, t5["day"] + " | " + bt)
+        await a.check_ship(zip="60614", low=60, high=70); best = await pg.evaluate("(document.getElementById('tldr').dataset.best||'')")
+        check("TLDR-009", "All days green -> the picked day is the preferred day", best == dvals[0] + ":GROUND", best)
+        await a.check_ship(zip="60614", low=5, high=20); bt = await pg.evaluate("(document.querySelector('#tldr .tl-best')||{}).innerText||''")
+        check("TLDR-010", "Too cold every day -> no preferred day, says don't ship yet", "No good ship day" in bt or "Don't ship yet" in bt, bt)
+        await a.check_ship(zip="60614", low=60, high=70); g = await pg.evaluate("document.querySelector('#methods article').innerText")
+        check("UI-004", "Ground card label reads 'JSB Ground History Data'", "JSB Ground History Data" in g and "Her Ground history" not in g, g[:300])
+        up = await pg.evaluate("(()=>{const {verNewer,showUpd}=window.__shipUpd;const r=[verNewer('2.5.2','2.5.1'),verNewer('2.6','2.5.1'),verNewer('2.5.1','2.5.1'),verNewer('2.5','2.5.1')];showUpd('9.9.9');const b=document.getElementById('updbar');r.push(!!b&&b.innerText.includes('Update now'));b.querySelector('.u2').click();r.push(!document.getElementById('updbar'));showUpd('9.9.9');r.push(!document.getElementById('updbar'));return r})()")
+        check("UPD-001", "Newer version -> 'Update now' bar; 'Later' hides it for that version", up == [True, True, False, False, True, True, True], str(up))
         r = await frozen2(MON8, setup={"nights": 4, "lows": [36, 32, 32, 36], "low": 35, "high": 45, "vc": "ok", "vcLow": 30, "vcHigh": 42})
         check("VC-001", "Nights past the NWS forecast filled from Visual Crossing, marked 'outlook', credited, still Review", "outlook" in r["g"] and "Not forecast yet" not in r["g"] and "Weather Data Provided by Visual Crossing" in r["g"] and "extended outlook" in r["v"] and r["data"].get("groundTag") != "SUGGESTED", r["v"][:200] + " | " + str(r["data"]))
         r = await frozen2(MON8, setup={"nights": 4, "lows": [36, 32, 32, 36], "low": 35, "high": 45, "vc": "fail"})
