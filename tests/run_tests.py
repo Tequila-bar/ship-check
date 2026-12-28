@@ -14,7 +14,7 @@ import asyncio, sys, os
 from playwright.async_api import async_playwright
 
 MOCK = r"""
-(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,skipN:[],skipD:[],delay:{},alertList:[],onws:'ok',olow:55,ohigh:65,onull:''};
+(()=>{window.__m={zip:'ok',nws:'ok',alerts:'ok',nights:7,days:null,low:38,high:50,lows:null,skipN:[],skipD:[],delay:{},alertList:[],onws:'ok',olow:55,ohigh:65,onull:'',vc:'off',vcLow:null,vcHigh:null,vcLows:null};
 const mk=(org)=>{const m0=window.__m,m=org?{...m0,low:m0.olow,high:m0.ohigh,lows:null,skipN:[],skipD:[],days:null}:m0,per=[];const o0=document.querySelector('#day')&&document.querySelector('#day').options[0];const base=o0?new Date(o0.value+'T12:00:00'):new Date();base.setHours(12,0,0,0);
  for(let i=0;i<m.nights;i++){const d=new Date(base);d.setDate(d.getDate()+i);const s=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
   if((m.days==null||i<m.days)&&!m.skipD.includes(i))per.push({startTime:s+"T06:00:00-05:00",isDaytime:true,temperature:org&&m0.onull==='high'?null:m.high,name:"Day",shortForecast:"Sunny"});
@@ -30,6 +30,9 @@ window.fetch=async(u,opt)=>{u=String(u);window.__calls.push(u);const sig=opt&&op
  else if(u.includes("/points/")){if(m.nws!=='ok'){ok=false;status=503;j={}}else j={properties:{forecast:"https://api.weather.gov/fc"}}}
  else if(u.endsWith("/fco")){if(m.onws!=='ok'){ok=false;status=503;j={}}else j={properties:{periods:mk(true)}}}
  else if(u.endsWith("/fc")){if(m.nws!=='ok'){ok=false;status=503;j={}}else j={properties:{periods:mk()}}}
+ else if(u.includes("visualcrossing")){if(m.vc!=='ok'){ok=false;status=503;j={}}else{const o0=document.querySelector('#day')&&document.querySelector('#day').options[0];const base=o0?new Date(o0.value+'T12:00:00'):new Date();const days=[];
+   for(let i=0;i<15;i++){const d=new Date(base);d.setDate(d.getDate()+i);const s=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+    const lo=i>0&&m.vcLows&&m.vcLows[i-1]!=null?m.vcLows[i-1]:(m.vcLow!=null?m.vcLow:m.low);days.push({datetime:s,tempmax:m.vcHigh!=null?m.vcHigh:m.high,tempmin:lo})}j={days}}}
  else {if(m.alerts!=='ok'){ok=false;status=503;j={}}else j={features:m.alertList}}
  return {ok,status,json:async()=>j}}})();
 """
@@ -51,7 +54,7 @@ class App:
     async def setm(s, **m):
         await s.pg.evaluate("m=>{Object.assign(window.__m,m);try{localStorage.removeItem('jsb-shipcheck-cache-v1')}catch(e){}}", m)
     async def reset(s):
-        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, skipN=[], skipD=[], delay={}, alertList=[], onws="ok", olow=55, ohigh=65, onull="")
+        await s.setm(zip="ok", nws="ok", alerts="ok", nights=7, days=None, low=38, high=50, lows=None, skipN=[], skipD=[], delay={}, alertList=[], onws="ok", olow=55, ohigh=65, onull="", vc="off", vcLow=None, vcHigh=None, vcLows=None)
         await s.pg.evaluate("(()=>{const c=document.getElementById('cw');c.value='u5';c.dispatchEvent(new Event('change'))})()")
         await s.pg.fill("#buf", "24"); await s.pg.dispatch_event("#buf", "change")
         await s.pg.click("#clr")
@@ -564,6 +567,36 @@ async def main(path):
         ov = await p6.evaluate("[document.documentElement.scrollWidth>innerWidth, [...document.querySelectorAll('.nb,.nb-c,.nb-leg')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).length]")
         await ctx6.close()
         check("NBN-006", "320px phone: the new section fits (no sideways scroll, nothing past the edge)", ov == [False, 0], str(ov))
+        # ---------- v2.5: TL;DR box (ship-day strip + Ground vs 2nd Day Air) and Visual Crossing extended outlook
+        async def tl(): return await pg.evaluate("(()=>{const t=document.getElementById('tldr');if(!t)return {hidden:true,days:[],lights:'',verdict:'',head:'',cards:[],text:'',day:document.getElementById('day').value,sub:''};return {hidden:t.hidden,days:[...t.querySelectorAll('.tl-day')].map(b=>[b.dataset.d,b.getAttribute('aria-pressed')]),lights:t.dataset.lights||'',verdict:t.dataset.verdict||'',head:(t.querySelector('.tl-v')||{}).innerText||'',cards:[...t.querySelectorAll('.tl-c')].map(c=>[c.dataset.svc,c.dataset.light,c.classList.contains('pref')]),text:t.innerText,day:document.getElementById('day').value,sub:document.getElementById('placesub').innerText}})()")
+        await a.check_ship(zip="60614", low=60, high=70); t0 = await tl(); gt = await res_attr("groundTag")
+        check("TLDR-001", "TL;DR shows at the top: three ship days, the picked one pressed", not t0["hidden"] and len(t0["days"]) == 3 and [d for d, p in t0["days"] if p == "true"] == [t0["day"]] and t0["lights"].count(":") == 3, str(t0["days"]) + " " + t0["lights"])
+        check("TLDR-002", "Easy warm trip -> green verdict 'ship', the suggested service's card marked", t0["verdict"] == "go" and "ship" in t0["head"] and any(p and l == "go" for s_, l, p in t0["cards"]) and gt == "SUGGESTED", t0["head"] + " " + str(t0["cards"]))
+        try: await pg.click(".tl-day >> nth=1", timeout=2000)
+        except Exception: pass
+        await pg.wait_for_timeout(500); t1 = await tl()
+        d1 = t0["days"][1][0] if len(t0["days"]) > 1 else "none"
+        check("TLDR-003", "Tap another ship day -> the whole result switches to it", t1["day"] == d1 and [d for d, p in t1["days"] if p == "true"] == [d1] and "Ship " in t1["sub"], f"{t1['day']} vs {d1} | {t1['sub'][:120]}")
+        await a.check_ship(zip="60614", low=5, high=20); t2 = await tl()
+        check("TLDR-004", "Too cold on the normal trip -> red 'Don't ship' and red lights", t2["verdict"] == "stop" and "Don't ship" in t2["head"] and "stop" in t2["lights"], t2["head"] + " | " + t2["lights"])
+        await a.check_ship(zip="60614", low=38, high=50); t3 = await tl(); pk = await a.txt("#pkg")
+        import re as _re5; bx = (_re5.search(r"Packaging \u00b7 (\S+) box", pk) or [None, "?"])[1]
+        check("TLDR-005", "TL;DR heat pack line matches packaging for the picked box", f"1 heat pack ({bx} box)" in t3["text"] and "1 heat pack" in pk, bx + " | " + t3["head"] + " | " + pk[:160])
+        ctx7 = await b.new_context(viewport={"width": 320, "height": 900}); p7 = await ctx7.new_page(); await p7.clock.set_fixed_time(MON8); await p7.add_init_script(MOCK)
+        await p7.goto(url); await p7.wait_for_timeout(300); await p7.evaluate("m=>Object.assign(window.__m,m)", {"lows": [36, 32, 32, 36, 35, 37, 39], "low": 35, "high": 45, "vc": "ok", "vcLow": 30})
+        await p7.fill("#zip", "75201"); await p7.click("button.go"); await p7.wait_for_timeout(1300)
+        ov7 = await p7.evaluate("[document.documentElement.scrollWidth>innerWidth,[...document.querySelectorAll('#tldr *')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).length,!document.getElementById('tldr')||document.getElementById('tldr').hidden]")
+        await ctx7.close()
+        check("TLDR-006", "320px phone: TL;DR fits (no sideways scroll, nothing past the edge)", ov7 == [False, 0, False], str(ov7))
+        r = await frozen2(MON8, setup={"nights": 4, "lows": [36, 32, 32, 36], "low": 35, "high": 45, "vc": "ok", "vcLow": 30, "vcHigh": 42})
+        check("VC-001", "Nights past the NWS forecast filled from Visual Crossing, marked 'outlook', credited, still Review", "outlook" in r["g"] and "Not forecast yet" not in r["g"] and "Weather Data Provided by Visual Crossing" in r["g"] and "extended outlook" in r["v"] and r["data"].get("groundTag") != "SUGGESTED", r["v"][:200] + " | " + str(r["data"]))
+        r = await frozen2(MON8, setup={"nights": 4, "lows": [36, 32, 32, 36], "low": 35, "high": 45, "vc": "fail"})
+        check("VC-002", "Visual Crossing down -> same as before ('Not forecast yet'), no credit line", "Not forecast yet" in r["g"] and "Visual Crossing" not in r["g"], r["g"][-200:])
+        await a.check_ship(zip="60614", low=60, high=70, nws="fail", vc="ok", vcLow=60, vcHigh=70); v = await a.view(); st_ = await res_attr("status"); gt = await res_attr("groundTag"); sub = await a.txt("#placesub")
+        check("VC-003", "NWS down, Visual Crossing up -> a forecast (not 'unknown'), but Review and credited", st_ != "UNKNOWN" and gt != "SUGGESTED" and "didn't load" in v["verdict"] and "Visual Crossing" in sub, f"{st_} {gt} | {v['verdict'][:150]} | {sub[:150]}")
+        await a.check_ship(zip="08108", low=55, high=65, skipN=[1], vc="ok", vcLow=55, vcHigh=65); await a.setbuf("12"); gt = await res_attr("groundTag"); g4 = await nb(0)
+        check("VC-004", "A night missing inside the NWS week is filled by Visual Crossing and counts (no 'outlook', green allowed)", gt == "SUGGESTED" and "outlook" not in g4["text"] and "Not forecast yet" not in g4["text"], gt + " | " + g4["text"][:200])
+        await a.setm(nws="ok", vc="off")
         # CI: the GitHub workflow must turn red when a test fails
         wf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "tests.yml")
         wf = open(wf_path).read() if os.path.exists(wf_path) else ""

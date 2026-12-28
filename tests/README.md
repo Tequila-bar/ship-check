@@ -1,6 +1,6 @@
 # Ship Check regression tests
 
-Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. The suite runs on a fixed ordinary date (Tue Apr 13, 2027) so results don't depend on the season; date-specific tests set their own date. Test helpers clear the app's forecast cache whenever they change the simulated weather. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
+Run before every release. All lookups (ZIP, NWS forecasts for the buyer and for Clementon, alerts) are simulated, so no internet is needed and nothing real is contacted. The suite runs on a fixed ordinary date (Tue Apr 13, 2027) so results don't depend on the season; date-specific tests set their own date. Visual Crossing is simulated too and off unless a test turns it on. Test helpers clear the app's forecast cache whenever they change the simulated weather. The simulated forecast starts on the first ship day offered, so results don't depend on the day it runs.
 
 ```
 pip install playwright && playwright install chromium
@@ -48,6 +48,8 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | PEAK-201 | Peak-season estimate explains itself on the card |
 | FIN-204..211 | Each service's cost card: delay-only pending (no '0 x'), right reason (delay / refresh failed / hot and cold), profit pending when the count isn't final, no profit line when no packs |
 | NBN-001..006 | Night by night on every trip: three parts (pack works / after it runs out or 'Pack outlasts the trip' / not forecast yet), chart on both cards with a key of only what's drawn, delay-only wording, 320px fit |
+| TLDR-001..006 | TL;DR box: three ship days with lights, verdict, Ground vs 2nd Day Air cards, tap a day to switch, Hold case, pack line matches packaging, 320px fit |
+| VC-001..004 | Visual Crossing: days past the NWS week marked 'outlook' and credited (Review), down = same as before, NWS down = Review with credit, a gap inside the NWS week filled and counted |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.
