@@ -621,6 +621,82 @@ async def main(path):
         await a.check_ship(zip="08108", low=55, high=65, skipN=[1], vc="ok", vcLow=55, vcHigh=65); await a.setbuf("12"); gt = await res_attr("groundTag"); g4 = await nb(0)
         check("VC-004", "A night missing inside the NWS week is filled by Visual Crossing and counts (no 'outlook', green allowed)", gt == "SUGGESTED" and "outlook" not in g4["text"] and "Not forecast yet" not in g4["text"], gt + " | " + g4["text"][:200])
         await a.setm(nws="ok", vc="off")
+        # ---------- v2.5.2: reviewer round (on 2.5.1)
+        H = _dt.timedelta
+        async def page_at(when, tz=None, width=1100):
+            ctx_ = await b.new_context(viewport={"width": width, "height": 1100}, **({"timezone_id": tz} if tz else {})); pf = await ctx_.new_page()
+            await pf.clock.set_fixed_time(when); await pf.add_init_script(MOCK); await pf.goto(url); await pf.wait_for_timeout(300)
+            return ctx_, pf, App(pf)
+        async def rd(pf, k): return await pf.evaluate(f"(document.getElementById('res').dataset['{k}'])||''")
+        async def tld(pf, k): return await pf.evaluate(f"((document.getElementById('tldr')||{{dataset:{{}}}}).dataset['{k}'])||''")
+        async def tltxt(pf, sel): return await pf.evaluate(f"(document.querySelector('{sel}')||{{}}).innerText||''")
+        async def tap_day(pf, n):
+            try: await pf.click(f"#tldr .tl-day >> nth={n}", timeout=2000)
+            except Exception: pass
+            await pf.wait_for_timeout(900)
+        # Finding 1: re-checks after the weather has aged get new weather
+        cx, pf, A = await page_at(BASE_DAY); dv = await pf.eval_on_selector_all("#day option", "e=>e.map(x=>x.value)")
+        await A.check_ship(zip="60614", low=60, high=70); s1 = await A.txt("#placesub"); n1 = await A.calls()
+        await pf.clock.set_fixed_time(BASE_DAY + H(minutes=2)); await tap_day(pf, 1); n2 = await A.calls()
+        await pf.clock.set_fixed_time(BASE_DAY + H(minutes=33)); await tap_day(pf, 0); n3 = await A.calls(); s3 = await A.txt("#placesub"); d3 = await pf.input_value("#day")
+        check("CACHE-201", "Tap a day 2 min later -> no new lookups; 33 min later -> new forecast (new time shown)", n2 == n1 and n3 > n2 and s1 != s3 and d3 == dv[0], f"calls {n1}/{n2}/{n3} | {s1[:90]} -> {s3[:90]} | day {d3}")
+        await A.check_ship(zip="60614", low=60, high=70); g0 = await rd(pf, "groundTag")
+        await pf.evaluate("Object.assign(window.__m,{nws:'fail'})"); await pf.clock.set_fixed_time(BASE_DAY + H(hours=8)); await tap_day(pf, 1); g1 = await rd(pf, "groundTag"); st1 = await rd(pf, "status")
+        check("CACHE-202", "Tap a day 7+ hours later with the weather service down -> old forecast not used, no green", g0 == "SUGGESTED" and g1 != "SUGGESTED" and st1 == "UNKNOWN", f"{g0} -> {g1} ({st1})")
+        await A.check_ship(zip="60614", low=60, high=70); await pf.clock.set_fixed_time(BASE_DAY + H(hours=8, minutes=40))
+        await pf.evaluate("window.dispatchEvent(new Event('focus'))"); await pf.wait_for_timeout(300)
+        sm = await pf.evaluate("(()=>{const e=document.getElementById('stalemsg');return (e.hidden?'':e.innerText)+'|'+document.getElementById('res').classList.contains('stale')})()")
+        check("CACHE-203", "Back to the tab 40 minutes later -> results marked old ('tap Check shipping')", "minutes old" in sm and sm.endswith("|true"), sm)
+        await A.check_ship(zip="60614", low=60, high=70); g0 = await rd(pf, "groundTag")
+        await pf.evaluate("Object.assign(window.__m,{alertList:[{properties:{event:'Winter Storm Warning',headline:'Winter Storm Warning',severity:'Severe',ends:'2099-01-01T18:00:00-05:00'}}]})")
+        await pf.clock.set_fixed_time(BASE_DAY + H(hours=8, minutes=47)); await A.setbuf("12"); await pf.wait_for_timeout(700); g1 = await rd(pf, "groundTag")
+        check("CACHE-204", "Change the buffer 6 min later -> alerts checked again (a new alert now counts)", g0 == "SUGGESTED" and g1 == "REVIEW", f"{g0} -> {g1}")
+        await cx.close()
+        # Finding 2: a stale Visual Crossing copy can't make a trip green
+        cx, pf, A = await page_at(BASE_DAY)
+        await A.check_ship(zip="08108", low=55, high=65, skipN=[1], vc="ok", vcLow=55, vcHigh=65); await A.setbuf("12"); g0 = await rd(pf, "groundTag")
+        await pf.evaluate("Object.assign(window.__m,{vc:'fail'})"); await pf.clock.set_fixed_time(BASE_DAY + H(hours=4))
+        await pf.click("button.go"); await pf.wait_for_timeout(900); g1 = await rd(pf, "groundTag"); v1 = await A.view(); sub = await A.txt("#placesub")
+        check("VC-101", "Visual Crossing refresh fails, its 4-hour-old copy fills a missing night -> Review, says why", g0 == "SUGGESTED" and g1 != "SUGGESTED" and "Visual Crossing" in v1["verdict"], f"{g0} -> {g1} | {v1['verdict'][:200]}")
+        check("VC-103", "The older Visual Crossing copy shows its own time next to the NWS time", "Visual Crossing" in sub and "refresh failed" in sub.split("Visual Crossing", 1)[-1] + sub, sub[:260])
+        await pf.clock.set_fixed_time(BASE_DAY + H(hours=7)); await pf.click("button.go"); await pf.wait_for_timeout(900); g2 = await rd(pf, "groundTag"); gc = await pf.evaluate("document.querySelector('#methods article').innerText")
+        check("VC-102", "Visual Crossing copy over 6 hours old -> not used at all (night 'Not forecast yet', no green)", g2 != "SUGGESTED" and "Not forecast yet" in gc, g2 + " | " + gc[-200:])
+        await pf.evaluate("Object.assign(window.__m,{vc:'ok'})"); await pf.click("button.go"); await pf.wait_for_timeout(900); g3 = await rd(pf, "groundTag")
+        check("VC-104", "Visual Crossing back -> green again", g3 == "SUGGESTED", g3)
+        await cx.close()
+        # Finding 3 + 7: TL;DR checks the box picked, and marks a cost that isn't final
+        await a.check_ship(zip="60614", low=11, high=70)
+        await pg.click("#cbtn button[data-b=XL]"); await pg.wait_for_timeout(300)
+        vx = await tld(pg, "verdict"); hx = await tltxt(pg, "#tldr .tl-v"); bx = await tltxt(pg, "#tldr .tl-best")
+        check("TLDR-101", "Service OK but the XL box can't hold enough heat packs -> 'change the box first' (yellow), boxes that work named", vx == "warn" and "change the box" in hx.lower() and "XS" in hx, vx + " | " + hx)
+        check("TLDR-104", "The Preferred line says to change the box too", "box" in bx.lower() and "XS" in bx, bx)
+        await pg.click("#cbtn button[data-b=S]"); await pg.wait_for_timeout(300); vs = await tld(pg, "verdict"); hs = await tltxt(pg, "#tldr .tl-v")
+        check("TLDR-102", "Switch to the S box -> green 'ship' again", vs == "go" and "ship" in hs.lower() and "change the box" not in hs.lower(), vs + " | " + hs)
+        await a.check_ship(zip="60614", low=40, high=55, days=0); cg = await tltxt(pg, "#tldr .tl-c")
+        check("TLDR-103", "Pack count not final (daytime highs missing) -> TL;DR cost says provisional", "provisional" in cg.lower(), cg)
+        # Finding 6: preferred-day reason
+        await a.check_ship(zip="60614", nights=12, low=55, high=65, lows=[55, 55, 55, 5, 55, 55, 55, 55, 55, 55, 55, 55])
+        bk = await tld(pg, "best"); bt = await tltxt(pg, "#tldr .tl-best")
+        check("BEST-101", "Earlier 2nd Day Air passes, later Ground passes -> Ground preferred as the lowest-cost option, not 'first day'", bk == dvals[2] + ":GROUND" and "lowest-cost" in bt.lower() and "first day" not in bt.lower(), bk + " | " + bt)
+        # Finding 4: planner works out each row's own Ground days
+        async def planner(when):
+            c_, p_, A_ = await page_at(when); await A_.check_ship(zip="08108", low=60, high=70)
+            rows = await p_.eval_on_selector_all("#ptab tbody tr", "e=>e.map(x=>x.innerText)"); await c_.close(); return rows
+        rj = await planner(_dt.datetime(2027, 1, 6, 15, 0, tzinfo=UTC)); r6 = next((r for r in rj if r.startswith("Wed, Jan 6")), ""); r11 = next((r for r in rj if r.startswith("Mon, Jan 11")), "")
+        check("PEAK-301", "Planner on Jan 6 (peak ends Jan 8): Jan 6 row plans for the slow trip, Jan 11 row doesn't", "plan for" in r6 and r11 and "plan for" not in r11, r6 + " || " + r11)
+        rn = await planner(_dt.datetime(2026, 11, 11, 15, 0, tzinfo=UTC)); n11 = next((r for r in rn if r.startswith("Wed, Nov 11")), ""); n16 = next((r for r in rn if r.startswith("Mon, Nov 16")), "")
+        check("PEAK-302", "Planner on Nov 11 (peak starts Nov 16): Nov 11 row normal, Nov 16 row plans for the slow trip", n11 and "plan for" not in n11 and "plan for" in n16, n11 + " || " + n16)
+        # Finding 5: the alert window is set in Eastern time, whatever the computer's time zone
+        async def tz_tag(tz, ends_et):
+            c_, p_, A_ = await page_at(BASE_DAY, tz=tz); d_ = await p_.eval_on_selector_all("#day option", "e=>e.map(x=>x.value)")
+            al_ = [{"properties": {"event": "Winter Storm Warning", "headline": "Winter Storm Warning", "severity": "Severe", "onset": d_[0] + "T08:00:00-04:00", "ends": d_[0] + "T" + ends_et + ":00-04:00"}}]
+            await A_.check_ship(zip="08108", low=60, high=70, alertList=al_); t_ = await rd(p_, "groundTag"); await c_.close(); return t_
+        ny, la = await tz_tag("America/New_York", "14:30"), await tz_tag("America/Los_Angeles", "14:30")
+        check("TIME-101", "Alert ends 2:30 PM Eastern on pickup day -> Review in both an Eastern and a Pacific browser", ny == la == "REVIEW", f"NY {ny} | LA {la}")
+        ny, la = await tz_tag("America/New_York", "11:00"), await tz_tag("America/Los_Angeles", "11:00")
+        check("TIME-102", "Alert ends 11 AM Eastern (before the noon pickup) -> not counted in either browser", ny == la == "SUGGESTED", f"NY {ny} | LA {la}")
+        ny = await tz_tag("America/New_York", "12:30")
+        check("ALERT-101", "Alert ends during the pickup afternoon (12:30 PM Eastern) -> Review", ny == "REVIEW", ny)
         # CI: the GitHub workflow must turn red when a test fails
         wf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "tests.yml")
         wf = open(wf_path).read() if os.path.exists(wf_path) else ""

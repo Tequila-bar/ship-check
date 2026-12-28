@@ -50,6 +50,7 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | NBN-001..006 | Night by night on every trip: three parts (pack works / after it runs out or 'Pack outlasts the trip' / not forecast yet), chart on both cards with a key of only what's drawn, delay-only wording, 320px fit |
 | TLDR-001..006 | TL;DR box: three ship days with lights, verdict, Ground vs 2nd Day Air cards, tap a day to switch, Hold case, pack line matches packaging, 320px fit |
 | WX-103/104, TLDR-007..010, UI-004, UPD-001 | v2.5.1: an alert counts only for ship days whose trip it overlaps; preferred ship day and method with ★ Best; 'JSB Ground History Data' label; update bar when a newer version is published (quiet when opened as a file) |
+| CACHE-201..204, VC-101..104, TLDR-101..104, BEST-101, PEAK-301/302, TIME-101/102, ALERT-101 | v2.5.2: re-checks after 5 min get fresh weather and alerts, results 30+ min old are dimmed; a stale Visual Crossing copy means Review and over 6 h isn't used; TL;DR says to change a box that can't hold enough packs; provisional TL;DR cost; 'lowest-cost' preferred wording; planner rows use their own peak-season Ground days; alert window in Eastern time on any computer |
 | VC-001..004 | Visual Crossing: days past the NWS week marked 'outlook' and credited (Review), down = same as before, NWS down = Review with credit, a gap inside the NWS week filled and counted |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
