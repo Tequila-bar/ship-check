@@ -47,6 +47,7 @@ It prints PASS/FAIL per test ID and exits with an error if anything fails.
 | EXP-201/202 | Unknown delay night -> Review; cold afternoon after pack life -> not green |
 | PEAK-201 | Peak-season estimate explains itself on the card |
 | FIN-204..211 | Each service's cost card: delay-only pending (no '0 x'), right reason (delay / refresh failed / hot and cold), profit pending when the count isn't final, no profit line when no packs |
+| NBN-001..006 | Night by night on every trip: three parts (pack works / after it runs out or 'Pack outlasts the trip' / not forecast yet), chart on both cards with a key of only what's drawn, delay-only wording, 320px fit |
 | ALR / TIME / UI / JS | Alert failures, Eastern-time ship days, header outage label, version notes, no script errors |
 
 When a reviewer finds a new bug, add a test for it here first (it should fail), then fix the app until it passes.

@@ -204,7 +204,7 @@ async def main(path):
 
         # ---------- v2.3: Clementon pickup weather
         await a.check_ship(zip="60614", low=55, high=70, olow=28); t = await a.tags(); v = await a.view()
-        check("ORG-001", "(= reviewer ORG-105) Cold first night in Clementon -> heat packs, named, shown as night 1 of the timeline", "Clementon" in v["verdict"] and "~14 hrs \u00b7 28\u00b0F forecast" in v["methods"], v["verdict"][:200])
+        check("ORG-001", "(= reviewer ORG-105) Cold first night in Clementon -> heat packs, named, shown as night 1 of the timeline", "Clementon" in v["verdict"] and "28\u00b0 first night" in v["methods"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70, ohigh=95); t = await a.tags(); v = await a.view()
         check("ORG-002", "(= reviewer ORG-106) Hot pickup afternoon in Clementon -> heat flagged", "Clementon" in v["verdict"] and "95" in v["verdict"] and "Suggested" not in t["GROUND"] + t["AIR"], v["verdict"][:200])
         await a.check_ship(zip="60614", low=55, high=70, onws="fail"); t = await a.tags(); v = await a.view()
@@ -406,7 +406,7 @@ async def main(path):
             await ctx.close(); return out
         MON8 = _dt.datetime(2027, 3, 8, 15, 0, tzinfo=UTC)
         r = await frozen2(MON8, setup={"lows": [30, 60, 60, 60, 60, 60, 60], "low": 60, "high": 70})
-        check("TL-001", "Long trip, cold only night 1 (inside pack life) -> green allowed, timeline shown", r["data"].get("groundTag") == "SUGGESTED" and "~14 hrs" in r["g"] and "rated life" in r["g"].lower(), str(r["data"]) + " | " + r["g"][:300])
+        check("TL-001", "Long trip, cold only night 1 (inside pack life) -> green allowed, timeline shown", r["data"].get("groundTag") == "SUGGESTED" and "While the pack works" in r["g"] and "Covered" in r["g"], str(r["data"]) + " | " + r["g"][:300])
         check("TL-002", "Same trip keeps the conservative note: runs past pack life, but no cold night after it", "past" in r["g"].lower() and "96" in r["g"], r["g"][:400])
         r = await frozen2(MON8, setup={"lows": [60, 60, 60, 60, 30, 60, 60], "low": 60, "high": 70})
         check("TL-003", "Cold night after the pack runs out -> Ground not green (Air suggested instead)", r["data"].get("groundTag") != "SUGGESTED" and r["data"].get("preferred") in ("AIR", "HOLD"), str(r["data"]) + " | " + r["g"][:300])
@@ -527,7 +527,7 @@ async def main(path):
         check("FIN-203", "Forecast back -> profit calculated again", profit_number(cs2[0]), cs2[0][-200:])
         # cold afternoon after the pack runs out (reviewer's hour 86-100 case)
         r = await frozen2(MON8, setup={"lows": [55, 55, 55, 40, 55, 55, 55], "low": 55, "high": 45})
-        check("EXP-202", "Cold night just before pack life, cold afternoon after it -> not green, afternoon shown", r["data"].get("groundTag") != "SUGGESTED" and "afternoon" in r["g"] and "high 45\u00b0F forecast" in r["g"], str(r["data"]) + " | " + r["g"][-300:])
+        check("EXP-202", "Cold night just before pack life, cold afternoon after it -> not green, afternoon shown", r["data"].get("groundTag") != "SUGGESTED" and "After the pack runs out" in r["g"] and "afternoon 45\u00b0" in r["g"], str(r["data"]) + " | " + r["g"][-300:])
         r = await frozen2(_dt.datetime(2026, 12, 17, 18, 0, tzinfo=UTC), zip_="08108", setup={"low": 55, "high": 60})
         check("PEAK-201", "New Jersey peak estimate explains itself (Cyber Monday week, planned through day 3)", "Cyber Monday week" in r["g"] and "through day 3" in r["g"], r["g"][:400])
         # ---------- v2.4.3: each service's cost card gives the real reason
@@ -547,6 +547,23 @@ async def main(path):
         check("FIN-208", "Real mixed temperatures: cost card says hot and cold", "hot and cold" in cs[0].lower(), cs[0][-250:])
         await a.check_ship(zip="60614", low=60, high=70); cs = await cards()
         check("FIN-210", "Normal shipment, no packs -> 'none needed', no profit line", "none needed" in cs[0].lower() and "profit after platform fees" not in cs[0].lower(), cs[0][-250:])
+        # ---------- v2.4.4: night by night = three parts + chart, on every trip
+        async def nb(i=0): return await pg.evaluate("i=>{const a=document.querySelectorAll('#methods article')[i];const t=a&&a.querySelector('.tline');const c=t&&t.querySelector('svg.nb-c');return {text:t?t.innerText:'',chart:!!c,label:c?c.getAttribute('aria-label'):'',legend:t&&t.querySelector('.nb-leg')?t.querySelector('.nb-leg').innerText:''}}", i)
+        await a.check_ship(zip="08108", low=55, high=65); g0 = await nb(0); a0 = await nb(1)
+        check("NBN-001", "Short trip (NJ): night by night shows, with 'Pack outlasts the trip' and a chart", "While the pack works" in g0["text"] and "Pack outlasts the trip" in g0["text"] and g0["chart"], g0["text"][:300])
+        check("NBN-005", "Both service cards get the section; chart key lists only what's drawn", a0["chart"] and "While the pack works" in a0["text"] and "pack done" not in g0["legend"] and "afternoon" not in g0["legend"], g0["legend"] + " | " + a0["text"][:120])
+        await a.check_ship(zip="08108", lows=[55, 9, 55, 55, 55, 55, 55], low=55, high=60); await a.setbuf("12"); g1 = await nb(0)
+        check("NBN-004", "Delay-only 9\u00b0F night: first part says 'only if UPS runs late', pill marked '(if late)'", "only if UPS runs late" in g1["text"] and "9\u00b0 (if late)" in g1["text"] and "10\u00b0F limit" in g1["legend"], g1["text"][:300])
+        r = await frozen2(MON8, setup={"lows": [36, 32, 32, 36, 35, 37, 39], "low": 35, "high": 45, "nights": 6, "days": 5})
+        check("NBN-002", "Long trip, cold after the pack runs out -> 'Nothing is keeping the plants warm'", "After the pack runs out" in r["g"] and "Nothing is keeping the plants warm" in r["g"], r["g"][-400:])
+        r = await frozen2(MON8, setup={"lows": [36, 32, 32, 36], "low": 35, "high": 45, "nights": 4, "days": 4})
+        check("NBN-003", "Readings past the forecast -> 'Not forecast yet' part says check again", "Not forecast yet" in r["g"] and "Check again closer to ship day" in r["g"], r["g"][-300:])
+        ctx6 = await b.new_context(viewport={"width": 320, "height": 900}); p6 = await ctx6.new_page(); await p6.clock.set_fixed_time(MON8); await p6.add_init_script(MOCK)
+        await p6.goto(url); await p6.wait_for_timeout(300); await p6.evaluate("m=>Object.assign(window.__m,m)", {"lows": [36, 32, 32, 36, 35, 37, 39], "low": 35, "high": 45})
+        await p6.fill("#zip", "75201"); await p6.click("button.go"); await p6.wait_for_timeout(1200)
+        ov = await p6.evaluate("[document.documentElement.scrollWidth>innerWidth, [...document.querySelectorAll('.nb,.nb-c,.nb-leg')].filter(e=>e.getBoundingClientRect().right>innerWidth+1).length]")
+        await ctx6.close()
+        check("NBN-006", "320px phone: the new section fits (no sideways scroll, nothing past the edge)", ov == [False, 0], str(ov))
         # CI: the GitHub workflow must turn red when a test fails
         wf_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "tests.yml")
         wf = open(wf_path).read() if os.path.exists(wf_path) else ""
